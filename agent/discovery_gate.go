@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/url"
 	"regexp"
 	"strings"
@@ -10,16 +11,64 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
-// MinDiscoveryWordlistEntries enforces a real wordlist run (at least 50 entries)
-// so a trivial 1-entry run cannot satisfy criterion (a) of DiscoveryArtifact.
+// MinDiscoveryWordlistEntries is the legacy floor, used only when the run does not
+// say how large the list it walked actually was. A constant floor is right for
+// exactly one list: on a tree whose only bundled list has 126 entries, 50 entries
+// is 40% of it, and a run could declare the route space exhausted after walking
+// less than half of the one list it had. The floor is therefore relative to the
+// available list whenever the run reports it.
 const MinDiscoveryWordlistEntries = 50
+
+// MinDiscoveryWordlistCoverage is the fraction of the available list that must be
+// walked before criterion (a) is satisfied. It never demands more entries than the
+// list contains: a host whose list has four entries is satisfied by four, because
+// asking for more than exists would block honest work on a small surface.
+const MinDiscoveryWordlistCoverage = 0.9
 
 // DiscoveryWordlistRun captures criterion (a): at least one curated/real
 // wordlist run (such as skills/api-recon/wordlists/api.txt).
 type DiscoveryWordlistRun struct {
-	Wordlist      string   `json:"wordlist"`
-	EntriesTested int      `json:"entries_tested"`
-	Discovered    []string `json:"discovered,omitempty"`
+	Wordlist      string `json:"wordlist"`
+	EntriesTested int    `json:"entries_tested"`
+	// EntriesAvailable is the size of the list that was walked. Zero means the run
+	// did not say, in which case the legacy constant floor applies.
+	EntriesAvailable int      `json:"entries_available,omitempty"`
+	Discovered       []string `json:"discovered,omitempty"`
+}
+
+// RequiredEntries is how many entries criterion (a) demands for this run: the
+// coverage fraction of the available list, never more than the list holds, and the
+// legacy constant when the available size is unknown.
+func (r DiscoveryWordlistRun) RequiredEntries() int {
+	if r.EntriesAvailable <= 0 {
+		return MinDiscoveryWordlistEntries
+	}
+	need := int(math.Ceil(float64(r.EntriesAvailable) * MinDiscoveryWordlistCoverage))
+	if need > r.EntriesAvailable {
+		need = r.EntriesAvailable
+	}
+	if need < 1 {
+		need = 1
+	}
+	return need
+}
+
+// Record renders the evidence for the exhaustion claim: which list, how much of it,
+// and how much was walked. "Exhausted: true" with no denominator is the thing this
+// replaces.
+func (r DiscoveryWordlistRun) Record() string {
+	list := strings.TrimSpace(r.Wordlist)
+	if list == "" {
+		list = "(none named)"
+	}
+	avail := "unknown"
+	coverage := "unknown"
+	if r.EntriesAvailable > 0 {
+		avail = fmt.Sprintf("%d", r.EntriesAvailable)
+		coverage = fmt.Sprintf("%.0f%%", 100*float64(r.EntriesTested)/float64(r.EntriesAvailable))
+	}
+	return fmt.Sprintf("list=%s available=%s tested=%d required=%d coverage=%s discovered=%d",
+		list, avail, r.EntriesTested, r.RequiredEntries(), coverage, len(r.Discovered))
 }
 
 // DiscoveryArtifact captures the 5 mandatory quality checks before a route space
@@ -34,8 +83,10 @@ type DiscoveryArtifact struct {
 
 func (a DiscoveryArtifact) MissingChecks() []string {
 	var missing []string
-	if strings.TrimSpace(a.WordlistRun.Wordlist) == "" || a.WordlistRun.EntriesTested < MinDiscoveryWordlistEntries {
-		missing = append(missing, fmt.Sprintf("(a) wordlist_run with non-empty wordlist (e.g. /opt/wordlists/api.txt) and entries_tested >= %d", MinDiscoveryWordlistEntries))
+	if strings.TrimSpace(a.WordlistRun.Wordlist) == "" || a.WordlistRun.EntriesTested < a.WordlistRun.RequiredEntries() {
+		missing = append(missing, fmt.Sprintf(
+			"(a) wordlist_run with non-empty wordlist (e.g. /opt/wordlists/api.txt) and entries_tested >= %d (available=%d): %s",
+			a.WordlistRun.RequiredEntries(), a.WordlistRun.EntriesAvailable, a.WordlistRun.Record()))
 	}
 	if len(nonEmptyTrimmed(a.NestedPaths)) == 0 {
 		missing = append(missing, "(b) nested_paths under discovered routes")
