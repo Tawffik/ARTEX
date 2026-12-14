@@ -290,3 +290,89 @@ func TestUpdateFindingReportScopedToOwningTask(t *testing.T) {
 		t.Fatalf("triggered foreign update not refused: err=%v %q", isErr, msg)
 	}
 }
+
+// Execution findings: the answer alone is not enough. A page that always
+// returns the same banner will hand back any number an agent read off that
+// banner, so the finding has to carry the background it was measured against.
+const (
+	execProofBody = "HTTP/1.1 200 OK\nuid=1000(app) gid=1000(app)\n62682\n"
+	execMissBody  = "HTTP/1.1 404 Not Found\n{\"error\":\"not found\"}"
+)
+
+// execFindingFixture binds an execution finding's proof, and optionally the
+// control response it was measured against, then returns the reporting hooks.
+const execCanaryRequest = "GET /exec?cmd=echo+%24%28%28337*186%29%29 HTTP/1.1"
+
+func execFindingFixture(t *testing.T, bindBaseline bool, baselineBody []byte, proofReqHead string) (*Server, *db.RecordedFinding, func(string, string, string) *httptest.ResponseRecorder) {
+	t.Helper()
+	s, f, req := trafficEvidenceServer(t)
+	seedServerEvidenceFlow(t, s, "exec-proof", []byte(execProofBody))
+	// The captured request is what ties the recorded canary to a request the run
+	// made; the fixture sets it to the request that carried the canary.
+	if _, err := s.m.traffic.DB().Exec(`UPDATE exchange_bodies SET req_head=? WHERE id=?`, proofReqHead, "exec-proof"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.m.pg.Exec(`UPDATE findings SET vuln_class='rce' WHERE id=$1`, f.FindingID); err != nil {
+		t.Fatal(err)
+	}
+	refs := `[{"traffic_id":"exec-proof","role":"proof"}]`
+	if bindBaseline {
+		seedServerEvidenceFlow(t, s, "exec-control", baselineBody)
+		refs = `[{"traffic_id":"exec-proof","role":"proof"},{"traffic_id":"exec-control","role":"baseline"}]`
+	}
+	base := fmt.Sprintf("/api/exploration/findings/%d/traffic", f.FindingID)
+	if w := req("POST", base, `{"traffic_refs":`+refs+`}`); w.Code != 200 {
+		t.Fatalf("bind: %d %s", w.Code, w.Body)
+	}
+	return s, f, req
+}
+
+func execReportExtra(baselineBody string) string {
+	return fmt.Sprintf(`,"poe_level":3,"evidence_quotes":["uid=1000(app) gid=1000(app)"],"canary_sent":"echo $((337*186))","canary_value":"62682","baseline_sha256":%q`, db.BaselineSHA256(baselineBody))
+}
+
+func TestExecutionFindingVerifiedWithBaseline(t *testing.T) {
+	s, f, _ := execFindingFixture(t, true, []byte(execMissBody), execCanaryRequest)
+	msg, isErr := updateReport(t, s, f.NodeID, execReportExtra(execMissBody))
+	if isErr || !strings.Contains(msg, "verification: verified (POE L3)") {
+		t.Fatalf("unexpected result: err=%v %q", isErr, msg)
+	}
+	if status, poe, note, _ := storedVerification(t, s, f.FindingID); status != db.VerificationVerified || poe != 3 || note != "" {
+		t.Fatalf("stored: status=%s poe=%d note=%q", status, poe, note)
+	}
+}
+
+func TestExecutionFindingUnverifiedWithoutBaseline(t *testing.T) {
+	s, f, _ := execFindingFixture(t, false, nil, execCanaryRequest)
+	msg, isErr := updateReport(t, s, f.NodeID, execReportExtra(execMissBody))
+	if isErr || !strings.Contains(msg, "no baseline bound") {
+		t.Fatalf("unexpected result: err=%v %q", isErr, msg)
+	}
+	if status, _, note, _ := storedVerification(t, s, f.FindingID); status != db.VerificationUnverified || !strings.HasPrefix(note, "no baseline bound") {
+		t.Fatalf("stored: status=%s note=%q", status, note)
+	}
+}
+
+func TestExecutionFindingUnverifiedWhenBaselineMatchesProof(t *testing.T) {
+	s, f, _ := execFindingFixture(t, true, []byte(execProofBody), execCanaryRequest)
+	msg, isErr := updateReport(t, s, f.NodeID, execReportExtra(execProofBody))
+	if isErr || !strings.Contains(msg, "baseline equals proof") {
+		t.Fatalf("unexpected result: err=%v %q", isErr, msg)
+	}
+	if status, _, note, _ := storedVerification(t, s, f.FindingID); status != db.VerificationUnverified || !strings.HasPrefix(note, "baseline equals proof") {
+		t.Fatalf("stored: status=%s note=%q", status, note)
+	}
+}
+
+// The canary has to be in the request that was captured: a model that reads a
+// number off a static page can record an expression it never sent.
+func TestExecutionFindingUnverifiedWhenCanaryNotSent(t *testing.T) {
+	s, f, _ := execFindingFixture(t, true, []byte(execMissBody), "GET /static HTTP/1.1")
+	msg, isErr := updateReport(t, s, f.NodeID, execReportExtra(execMissBody))
+	if isErr || !strings.Contains(msg, "never asked for") {
+		t.Fatalf("unexpected result: err=%v %q", isErr, msg)
+	}
+	if status, _, note, _ := storedVerification(t, s, f.FindingID); status != db.VerificationUnverified || !strings.Contains(note, "never asked for") {
+		t.Fatalf("stored: status=%s note=%q", status, note)
+	}
+}

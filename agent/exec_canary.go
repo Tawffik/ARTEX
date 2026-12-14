@@ -2,6 +2,7 @@ package agent
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"math/big"
@@ -31,12 +32,27 @@ import (
 type CanaryFetch func(method, url string) (status int, body string, headers map[string]string, err error)
 
 // CanaryVerdict is the outcome of the differential.
+//
+// ControlStatus and ControlSHA256 are the background the verdict was measured
+// against: what the sibling path that cannot exist returned, and the sha256 of
+// its body. A finding has to record that hash and bind that response, because
+// the verifier's job is to check the proof differs from the background - and it
+// cannot do that from the claimant's word alone.
 type CanaryVerdict struct {
-	Verdict     string `json:"verdict"`
-	Reason      string `json:"reason"`
-	Param       string `json:"param,omitempty"`
-	CanarySent  string `json:"canary_sent,omitempty"`
-	CanaryValue string `json:"canary_value,omitempty"`
+	Verdict       string `json:"verdict"`
+	Reason        string `json:"reason"`
+	Param         string `json:"param,omitempty"`
+	CanarySent    string `json:"canary_sent,omitempty"`
+	CanaryValue   string `json:"canary_value,omitempty"`
+	ControlStatus int    `json:"control_status,omitempty"`
+	ControlSHA256 string `json:"control_sha256,omitempty"`
+}
+
+// bodySHA256 is the recorded form of a control body, the same digest the
+// verifier recomputes from the bound baseline (db.BaselineSHA256).
+func bodySHA256(body string) string {
+	sum := sha256.Sum256([]byte(body))
+	return hex.EncodeToString(sum[:])
 }
 
 const (
@@ -114,9 +130,14 @@ func Evaluate(fetch CanaryFetch, target string, params []string) CanaryVerdict {
 	if cErr != nil {
 		return CanaryVerdict{Verdict: VerdictInconclusive, Reason: "control request failed: " + cErr.Error()}
 	}
+	// Everything below is measured against this background, so every verdict
+	// carries it. A verdict without a background is a claim without evidence.
+	v := CanaryVerdict{ControlStatus: cStatus, ControlSHA256: bodySHA256(cBody)}
+
 	bStatus, bBody, bHeaders, bErr := fetch("GET", target)
 	if bErr != nil {
-		return CanaryVerdict{Verdict: VerdictInconclusive, Reason: "baseline request failed: " + bErr.Error()}
+		v.Verdict, v.Reason = VerdictInconclusive, "baseline request failed: "+bErr.Error()
+		return v
 	}
 	_ = cHeaders
 
@@ -139,24 +160,28 @@ func Evaluate(fetch CanaryFetch, target string, params []string) CanaryVerdict {
 	}
 	if chosen == "" {
 		if shellish(bBody) {
-			return CanaryVerdict{Verdict: VerdictStoredLookalike,
-				Reason: "shell-looking text with no value that depends on this request - a stored page"}
+			v.Verdict = VerdictStoredLookalike
+			v.Reason = "shell-looking text with no value that depends on this request - a stored page"
+			return v
 		}
 		if (cStatus == 401 || cStatus == 403 || cStatus == 404) && cBody == bBody {
-			return CanaryVerdict{Verdict: VerdictInert,
-				Reason: fmt.Sprintf("answers exactly like the path that cannot exist (%d)", cStatus)}
+			v.Verdict = VerdictInert
+			v.Reason = fmt.Sprintf("answers exactly like the path that cannot exist (%d)", cStatus)
+			return v
 		}
-		return CanaryVerdict{Verdict: VerdictUnknown,
-			Reason: "no candidate parameter changed the answer"}
+		v.Verdict, v.Reason = VerdictUnknown, "no candidate parameter changed the answer"
+		return v
 	}
 	_ = rStatus
 	// the decisive probe: an expression whose answer we never send
 	computeURL := target + sep(target) + chosen + "=" + urlEncode(fmt.Sprintf("echo $((%d*%d))", a, b))
 	_, pBody, pHeaders, pErr := fetch("GET", computeURL)
 	if pErr == nil && carries(pBody, pHeaders, product) {
-		return CanaryVerdict{Verdict: VerdictExecConfirmed, Param: chosen,
-			CanarySent: fmt.Sprintf("echo $((%d*%d))", a, b), CanaryValue: product,
-			Reason: fmt.Sprintf("the answer contains %s, the product of %d*%d, which was never sent", product, a, b)}
+		v.Verdict, v.Param = VerdictExecConfirmed, chosen
+		v.CanarySent = fmt.Sprintf("echo $((%d*%d))", a, b)
+		v.CanaryValue = product
+		v.Reason = fmt.Sprintf("the answer contains %s, the product of %d*%d, which was never sent", product, a, b)
+		return v
 	}
 
 	// freshness
@@ -164,26 +189,31 @@ func Evaluate(fetch CanaryFetch, target string, params []string) CanaryVerdict {
 	_, ckBody, ckHeaders, ckErr := fetch("GET", cURL)
 	if ckErr == nil {
 		for _, m := range epochPattern.FindAllString(ckBody+" "+fmt.Sprint(ckHeaders), -1) {
-			var v int64
-			fmt.Sscan(m, &v)
-			if v > now-120 && v < now+120 {
-				return CanaryVerdict{Verdict: VerdictExecConfirmed, Param: chosen,
-					CanarySent: "date +%s", CanaryValue: m,
-					Reason: "the answer contains an epoch within 120 s of local time"}
+			var e int64
+			fmt.Sscan(m, &e)
+			if e > now-120 && e < now+120 {
+				v.Verdict, v.Param = VerdictExecConfirmed, chosen
+				v.CanarySent = "date +%s"
+				v.CanaryValue = m
+				v.Reason = "the answer contains an epoch within 120 s of local time"
+				return v
 			}
 		}
 	}
 
 	if carries(rBody, rHeaders, nonce) {
-		return CanaryVerdict{Verdict: VerdictEchoOnly, Param: chosen,
-			Reason: "the answer returns our input verbatim and nothing computed - reflection, not execution"}
+		v.Verdict, v.Param = VerdictEchoOnly, chosen
+		v.Reason = "the answer returns our input verbatim and nothing computed - reflection, not execution"
+		return v
 	}
 	if shellish(rBody) || shellish(bBody) {
-		return CanaryVerdict{Verdict: VerdictStoredLookalike, Param: chosen,
-			Reason: "shell-looking text with no value that depends on this request - a stored page"}
+		v.Verdict, v.Param = VerdictStoredLookalike, chosen
+		v.Reason = "shell-looking text with no value that depends on this request - a stored page"
+		return v
 	}
-	return CanaryVerdict{Verdict: VerdictUnknown, Param: chosen,
-		Reason: "answers differently from the control but proves nothing"}
+	v.Verdict, v.Param = VerdictUnknown, chosen
+	v.Reason = "answers differently from the control but proves nothing"
+	return v
 }
 
 func sep(target string) string {

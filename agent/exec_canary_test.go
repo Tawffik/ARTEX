@@ -135,3 +135,34 @@ func TestEvaluateSeparatesIdenticalBytesByProvenance(t *testing.T) {
 		t.Fatalf("wrong separation: exec=%s static=%s", exec.Verdict, static.Verdict)
 	}
 }
+
+// The verdict has to carry the background, because the verifier checks the
+// proof against it. A verdict without it is a claim with no control.
+func TestVerdictCarriesTheBackground(t *testing.T) {
+	srv := canaryFixture()
+	defer srv.Close()
+	fetch := fetchFor(t, srv)
+	v := Evaluate(fetch, srv.URL+"/static_id", []string{"cmd"})
+	if v.Verdict != VerdictStoredLookalike {
+		t.Fatalf("verdict = %s (%s)", v.Verdict, v.Reason)
+	}
+	if v.ControlStatus != 404 {
+		t.Fatalf("control status = %d, want 404", v.ControlStatus)
+	}
+	if want := bodySHA256("not found\n"); v.ControlSHA256 != want {
+		t.Fatalf("control sha = %q, want %q", v.ControlSHA256, want)
+	}
+}
+
+func TestConfirmedExecutionCarriesTheBackground(t *testing.T) {
+	srv := canaryFixture()
+	defer srv.Close()
+	fetch := fetchFor(t, srv)
+	v := Evaluate(fetch, srv.URL+"/exec_id", []string{"cmd"})
+	if v.Verdict != VerdictExecConfirmed || v.CanaryValue == "" {
+		t.Fatalf("verdict = %s (%s)", v.Verdict, v.Reason)
+	}
+	if v.ControlSHA256 == "" || v.ControlStatus == 0 {
+		t.Fatalf("confirmed verdict has no background: %+v", v)
+	}
+}

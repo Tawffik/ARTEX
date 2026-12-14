@@ -134,10 +134,29 @@ func readBoundResponse(store *evidence.Store, snap db.TrafficEvidenceSnapshot) (
 	return bb, nil
 }
 
+// readBoundRequest reads the request side of a bound snapshot: the request line
+// and headers the snapshot carries, plus the body through the store. It is the
+// only artefact that ties a recorded canary to a request the run actually made.
+func readBoundRequest(store *evidence.Store, snap db.TrafficEvidenceSnapshot) (string, error) {
+	f, _, err := store.OpenBody(snap, "request")
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, verificationReadCap+1))
+	if err != nil {
+		return "", err
+	}
+	if len(raw) > verificationReadCap {
+		raw = raw[:verificationReadCap]
+	}
+	return normalizeEvidenceText(snap.ReqHead + "\n" + string(raw)), nil
+}
+
 // assessFindingVerification computes the verification state of a finding from
 // its bound traffic and the quotes the agent supplied. poe is the declared POE
 // level (0 when absent). It never returns "verified" unless every rule passes.
-func (s *Server) assessFindingVerification(ctx context.Context, findingID int64, poe int, quotes []string, canarySent, canaryValue string) (status, note string) {
+func (s *Server) assessFindingVerification(ctx context.Context, findingID int64, poe int, quotes []string, canarySent, canaryValue, baselineSHA256 string) (status, note string) {
 	finding, err := s.m.pg.GetFinding(findingID)
 	if err != nil {
 		return db.VerificationNotAssessed, "finding read error: " + err.Error()
@@ -193,26 +212,88 @@ func (s *Server) assessFindingVerification(ctx context.Context, findingID int64,
 	// Execution findings: the quote check below only proves that a line appears
 	// in a captured body. A page that always returns a shell banner satisfies it
 	// without executing anything, so an execution finding additionally has to
-	// carry the answer to a canary the request chose and the server computed.
+	// carry the answer to a canary the request chose and the server computed,
+	// and it has to carry the background it was measured against. Without the
+	// background the canary is only the claimant's word: a number read off a
+	// static page records as the answer just as easily as a computed one.
 	if db.IsExecutionFinding(finding.VulnClass) {
+		var baselines []db.FindingTrafficBinding
+		for _, b := range tr.Bindings {
+			if b.Role == "baseline" {
+				baselines = append(baselines, b)
+			}
+		}
+		if len(baselines) == 0 {
+			return db.VerificationUnverified, "no baseline bound: an execution finding must bind the control response it was measured against (role \"baseline\")"
+		}
+		baseBodies := make([]boundBody, 0, len(baselines))
+		for _, b := range baselines {
+			bb, err := readBoundResponse(store, b.Snapshot)
+			if err != nil {
+				return db.VerificationNotAssessed, "baseline body unreadable: " + err.Error()
+			}
+			baseBodies = append(baseBodies, bb)
+		}
+		// The recorded hash is the run's statement of which response it measured
+		// against; the bound baseline is the evidence. They have to be the same
+		// response, or the differential on file is not the one that was run.
+		recordedErr := fmt.Errorf("no readable control response bound")
+		recordedOK := false
+		for _, base := range baseBodies {
+			if base.nonText || base.truncated {
+				continue
+			}
+			if err := db.ValidateRecordedBaseline(baselineSHA256, base.text); err != nil {
+				recordedErr = err
+				continue
+			}
+			recordedOK = true
+			break
+		}
+		if !recordedOK {
+			return db.VerificationUnverified, recordedErr.Error()
+		}
 		var lastErr error
 		proven := false
-		for _, bb := range bodies {
+		for i, bb := range bodies {
 			if bb.nonText || bb.truncated {
 				continue
 			}
-			if err := db.ValidateExecutionProofBody(bb.text, canarySent, canaryValue); err == nil {
+			// The canary has to be in the request that was captured. Without
+			// this the answer can be a number the model read off the page and
+			// the input can be an expression it never sent.
+			reqText, err := readBoundRequest(store, proofs[i].Snapshot)
+			if err != nil {
+				return db.VerificationNotAssessed, "proof request unreadable: " + err.Error()
+			}
+			if err := db.ValidateCanaryInRequest(reqText, canarySent); err != nil {
+				lastErr = err
+				continue
+			}
+			if err := db.ValidateExecutionProofBody(bb.text, canarySent, canaryValue); err != nil {
+				lastErr = fmt.Errorf("no computed answer: %w", err)
+				continue
+			}
+			for _, base := range baseBodies {
+				if base.nonText || base.truncated {
+					continue
+				}
+				if err := db.ValidateExecutionBaseline(bb.text, base.text, canaryValue); err != nil {
+					lastErr = err
+					continue
+				}
 				proven = true
 				break
-			} else {
-				lastErr = err
+			}
+			if proven {
+				break
 			}
 		}
 		if !proven {
 			if lastErr == nil {
 				return db.VerificationUnverified, "execution proof validation failed: no readable proof body carried the canary answer"
 			}
-			return db.VerificationUnverified, "execution proof validation failed: " + lastErr.Error()
+			return db.VerificationUnverified, lastErr.Error()
 		}
 	}
 

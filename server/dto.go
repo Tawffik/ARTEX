@@ -378,6 +378,7 @@ type FindingDTO struct {
 	PoELevel              int                        `json:"poe_level"`
 	CanarySent            string                     `json:"canary_sent,omitempty"`
 	CanaryValue           string                     `json:"canary_value,omitempty"`
+	BaselineSHA256        string                     `json:"baseline_sha256,omitempty"`
 	VerificationStatus    string                     `json:"verification_status"`
 	VerificationNote      string                     `json:"verification_note"`
 	Counterevidence       string                     `json:"counterevidence,omitempty"`      // what was tested and did not work; optional
