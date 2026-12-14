@@ -103,14 +103,31 @@ func TestDispatchStopsUnderOneWorkerEstimate(t *testing.T) {
 	}
 }
 
-func TestBudgetUnsetIsPassthrough(t *testing.T) {
-	for _, v := range []string{"", "0", "abc"} {
-		for _, k := range []string{"ARTEX_TASK_BUDGET_TOKENS", "ARTEX_TASK_BUDGET_TURNS", "ARTEX_INTENT_BUDGET_TOKENS", "ARTEX_INTENT_BUDGET_TURNS"} {
-			t.Setenv(k, v)
-		}
-		if NewBudgetLedger(BudgetsFromEnv()) != nil {
-			t.Fatalf("env %q: got a ledger, want nil (no budget)", v)
-		}
+func TestBudgetUnsetTakesShippedDefaults(t *testing.T) {
+	// Unset now means the shipped default, not unlimited: a run with no cost
+	// ceiling is what let a task burn six figures of tokens and stop wherever the
+	// provider did. The planner input and worker turns change accordingly.
+	for _, k := range []string{"ARTEX_TASK_BUDGET_TOKENS", "ARTEX_TASK_BUDGET_TURNS", "ARTEX_INTENT_BUDGET_TOKENS", "ARTEX_INTENT_BUDGET_TURNS"} {
+		t.Setenv(k, "")
+	}
+	task, intent := BudgetsFromEnv()
+	if task.Tokens != DefaultTaskBudgetTokens || task.Turns != DefaultTaskBudgetTurns {
+		t.Fatalf("task budget = %+v, want the shipped default", task)
+	}
+	if intent.Tokens != DefaultIntentBudgetTokens || intent.Turns != DefaultIntentBudgetTurns {
+		t.Fatalf("intent budget = %+v, want the shipped default", intent)
+	}
+	if NewBudgetLedger(task, intent) == nil {
+		t.Fatal("want a ledger under the shipped default")
+	}
+}
+
+func TestBudgetExplicitZeroStaysUnlimited(t *testing.T) {
+	for _, k := range []string{"ARTEX_TASK_BUDGET_TOKENS", "ARTEX_TASK_BUDGET_TURNS", "ARTEX_INTENT_BUDGET_TOKENS", "ARTEX_INTENT_BUDGET_TURNS"} {
+		t.Setenv(k, "0")
+	}
+	if NewBudgetLedger(BudgetsFromEnv()) != nil {
+		t.Fatal("explicit 0: got a ledger, want nil (unlimited)")
 	}
 	// Without a budget on ctx the planner input and the worker turns are unchanged.
 	ctx := context.Background()
