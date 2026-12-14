@@ -137,7 +137,7 @@ func readBoundResponse(store *evidence.Store, snap db.TrafficEvidenceSnapshot) (
 // assessFindingVerification computes the verification state of a finding from
 // its bound traffic and the quotes the agent supplied. poe is the declared POE
 // level (0 when absent). It never returns "verified" unless every rule passes.
-func (s *Server) assessFindingVerification(ctx context.Context, findingID int64, poe int, quotes []string) (status, note string) {
+func (s *Server) assessFindingVerification(ctx context.Context, findingID int64, poe int, quotes []string, canarySent, canaryValue string) (status, note string) {
 	finding, err := s.m.pg.GetFinding(findingID)
 	if err != nil {
 		return db.VerificationNotAssessed, "finding read error: " + err.Error()
@@ -190,6 +190,32 @@ func (s *Server) assessFindingVerification(ctx context.Context, findingID int64,
 		}
 		bodies = append(bodies, bb)
 	}
+	// Execution findings: the quote check below only proves that a line appears
+	// in a captured body. A page that always returns a shell banner satisfies it
+	// without executing anything, so an execution finding additionally has to
+	// carry the answer to a canary the request chose and the server computed.
+	if db.IsExecutionFinding(finding.VulnClass) {
+		var lastErr error
+		proven := false
+		for _, bb := range bodies {
+			if bb.nonText || bb.truncated {
+				continue
+			}
+			if err := db.ValidateExecutionProofBody(bb.text, canarySent, canaryValue); err == nil {
+				proven = true
+				break
+			} else {
+				lastErr = err
+			}
+		}
+		if !proven {
+			if lastErr == nil {
+				return db.VerificationUnverified, "execution proof validation failed: no readable proof body carried the canary answer"
+			}
+			return db.VerificationUnverified, "execution proof validation failed: " + lastErr.Error()
+		}
+	}
+
 	for _, q := range checked {
 		nq := normalizeEvidenceText(q)
 		if nq != "" && quoteInBodies(nq, bodies) {

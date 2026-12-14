@@ -506,6 +506,8 @@ func (s *Server) toolUpdateFindingReport() actool.CoreTool {
 			"evidence_version": map[string]any{"type": "integer", "description": "evidence version returned by get_finding_traffic; prevents the report from overwriting newer evidence changes"},
 			"poe_level":        map[string]any{"type": "integer", "description": "proof-of-exploitation level 0-4: 1 error/timing/response variation, 2 structural manipulation, 3 actual data extracted, 4 critical impact. L3 is the minimum for verified. Omit or 0 when not proven."},
 			"evidence_quotes":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "exact lines copied from a bound proof/verification response body (get_finding_traffic). Never from memory; the server checks each one verbatim after whitespace normalization."},
+			"canary_sent":      map[string]any{"type": "string", "description": "execution findings only: the exact input sent to the endpoint to make the server compute something, e.g. echo $((337*186))"},
+			"canary_value":     map[string]any{"type": "string", "description": "execution findings only: the answer that came back and was never sent, e.g. 62682. Required for an execution finding to verify; without it the finding stays unverified."},
 		}, "finding_id", "report"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
@@ -514,6 +516,8 @@ func (s *Server) toolUpdateFindingReport() actool.CoreTool {
 				Report          string          `json:"report"`
 				PoELevel        *int            `json:"poe_level"`
 				EvidenceQuotes  []string        `json:"evidence_quotes"`
+				CanarySent      string          `json:"canary_sent"`
+				CanaryValue     string          `json:"canary_value"`
 			}
 			_ = json.Unmarshal(in, &a)
 			nodeID := parseProfileID(a.FindingID) // reuses the "number or numeric string" parser
@@ -558,7 +562,7 @@ func (s *Server) toolUpdateFindingReport() actool.CoreTool {
 			}
 			// The report is saved above; verification only decides the status. A
 			// downgrade is recorded and reported, never used to drop the report.
-			status, note := s.assessFindingVerification(ctx, findingID, poe, a.EvidenceQuotes)
+			status, note := s.assessFindingVerification(ctx, findingID, poe, a.EvidenceQuotes, a.CanarySent, a.CanaryValue)
 			if err := s.m.pg.SetFindingVerification(findingID, status, poe, note); err != nil {
 				return actool.Errorf("report saved, but verification not recorded: " + err.Error()), nil
 			}

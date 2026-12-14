@@ -376,6 +376,8 @@ type FindingDTO struct {
 	ReportStale           bool                       `json:"report_stale"`
 	TrafficBindings       []db.FindingTrafficBinding `json:"traffic_bindings,omitempty"`
 	PoELevel              int                        `json:"poe_level"`
+	CanarySent            string                     `json:"canary_sent,omitempty"`
+	CanaryValue           string                     `json:"canary_value,omitempty"`
 	VerificationStatus    string                     `json:"verification_status"`
 	VerificationNote      string                     `json:"verification_note"`
 	Counterevidence       string                     `json:"counterevidence,omitempty"`      // what was tested and did not work; optional
