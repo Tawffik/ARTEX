@@ -1022,11 +1022,51 @@ func (d *DB) SaveMCP(m *MCPServer) (int64, error) {
 		var id int64
 		err := d.QueryRow(`INSERT INTO mcp_servers(name,transport,command,args,env,url,enabled,insecure,timeout_seconds) VALUES ($1,$2,NULLIF($3,''),$4,$5,NULLIF($6,''),$7,$8,$9) RETURNING id`,
 			m.Name, m.Transport, m.Command, args, env, m.URL, m.Enabled, m.Insecure, timeout).Scan(&id)
-		return id, err
+		if err != nil {
+			return 0, err
+		}
+		if m.Enabled {
+			// Enabling a server is what makes it usable: an enabled server that no
+			// agent can see is the state that left the seeded browser MCP unreachable.
+			if err := d.grantMCPToAgents(id); err != nil {
+				return id, err
+			}
+		}
+		return id, nil
 	}
 	_, err = d.Exec(`UPDATE mcp_servers SET name=$1,transport=$2,command=NULLIF($3,''),args=$4,env=$5,url=NULLIF($6,''),enabled=$7,insecure=$8,timeout_seconds=$9 WHERE id=$10`,
 		m.Name, m.Transport, m.Command, args, env, m.URL, m.Enabled, m.Insecure, timeout, m.ID)
-	return m.ID, err
+	if err != nil {
+		return m.ID, err
+	}
+	if m.Enabled {
+		if err := d.grantMCPToAgents(m.ID); err != nil {
+			return m.ID, err
+		}
+	}
+	return m.ID, nil
+}
+
+// mcpGrantAgents are the built-in agents that run tool work and therefore need a
+// server they are meant to use. An enabled server is granted to all of them unless
+// an operator narrows the grant in the agent editor.
+var mcpGrantAgents = []string{"mainagent", "planner", "worker", "auto", "pentest"}
+
+// grantMCPToAgents gives every built-in tool-running agent visibility of one MCP
+// server. Existing rows are left alone, so a grant an operator revoked by hand
+// comes back only when the server is saved as enabled again.
+func (d *DB) grantMCPToAgents(serverID int64) error {
+	for _, key := range mcpGrantAgents {
+		if _, err := d.Exec(`INSERT INTO agent_visibility(agent_id, resource_kind, resource_id, enabled)
+SELECT a.id, 'mcp', $1, true FROM agents a
+WHERE a.key = $2 AND NOT EXISTS (
+  SELECT 1 FROM agent_visibility v
+  WHERE v.agent_id = a.id AND v.resource_kind = 'mcp' AND v.resource_id = $1)`,
+			serverID, key); err != nil {
+			return fmt.Errorf("grant mcp %d to %s: %w", serverID, key, err)
+		}
+	}
+	return nil
 }
 
 func (d *DB) DeleteMCP(id int64) error {
