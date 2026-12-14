@@ -81,15 +81,44 @@ func addUsage(s Spend, u llm.Usage) Spend {
 	return Spend{s.Tokens + int64(u.InputTokens+u.OutputTokens), s.Turns + 1}
 }
 
+// Shipped budget defaults. Unset now means these, not unlimited: a run with no
+// cost ceiling is the state that let a task burn six figures of tokens and stop
+// wherever the provider did. An explicit 0 keeps the old unlimited behaviour.
+//
+// Derivation, so the next person can move them knowingly rather than after they
+// bite. A failing benchmark run spent 830,654 input tokens over 33 metered calls,
+// 25,171 tokens per call. A ceiling below that would stop a run earlier than the
+// run that already failed, so these are set as a runaway guard well above it:
+// 4,000,000 tokens binds at ~159 calls at that rate (200-turn cap), about five
+// times the failing run. One worker run gets 400,000 and 40 turns, ~16 calls.
+//
+// What the count includes depends on the provider. addUsage counts
+// InputTokens+OutputTokens. For OpenAI-compatible endpoints norma sets
+// InputTokens from prompt_tokens, which already includes the cached prefix, so
+// tokens served from the prompt cache are counted and a cache hit lowers the
+// price, not the count. For Anthropic norma reports uncached input in
+// InputTokens and cache reads separately, so a cache hit lowers the count too.
+const (
+	DefaultTaskBudgetTokens   int64 = 4_000_000
+	DefaultTaskBudgetTurns    int64 = 200
+	DefaultIntentBudgetTokens int64 = 400_000
+	DefaultIntentBudgetTurns  int64 = 40
+)
+
 // BudgetsFromEnv reads ARTEX_TASK_BUDGET_{TOKENS,TURNS} and
-// ARTEX_INTENT_BUDGET_{TOKENS,TURNS}. Unset, 0 or invalid = Unlimited.
+// ARTEX_INTENT_BUDGET_{TOKENS,TURNS}. Unset takes the shipped default above; an
+// explicit 0 (or an unparseable value) means Unlimited, as before.
 func BudgetsFromEnv() (task, intent Budget) {
-	env := func(k string) int64 {
-		n, _ := strconv.ParseInt(strings.TrimSpace(os.Getenv(k)), 10, 64)
+	envOr := func(k string, def int64) int64 {
+		raw, ok := os.LookupEnv(k)
+		if !ok || strings.TrimSpace(raw) == "" {
+			return def
+		}
+		n, _ := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
 		return n
 	}
-	return NewBudget(env("ARTEX_TASK_BUDGET_TOKENS"), env("ARTEX_TASK_BUDGET_TURNS")),
-		NewBudget(env("ARTEX_INTENT_BUDGET_TOKENS"), env("ARTEX_INTENT_BUDGET_TURNS"))
+	return NewBudget(envOr("ARTEX_TASK_BUDGET_TOKENS", DefaultTaskBudgetTokens), envOr("ARTEX_TASK_BUDGET_TURNS", DefaultTaskBudgetTurns)),
+		NewBudget(envOr("ARTEX_INTENT_BUDGET_TOKENS", DefaultIntentBudgetTokens), envOr("ARTEX_INTENT_BUDGET_TURNS", DefaultIntentBudgetTurns))
 }
 
 // BudgetLedger meters one task. The total is restored from llm_usage when the
