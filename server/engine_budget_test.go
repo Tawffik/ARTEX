@@ -14,9 +14,11 @@ import (
 // With the budget env vars unset the engine decides exactly as before (no round
 // stopped, no claim blocked, contexts untouched, every tool call let through);
 // a task budget flips the same decisions once the task cannot afford a worker.
-func TestEngineBudgetPassthroughAndGate(t *testing.T) {
+func TestEngineBudgetExplicitZeroPassthroughAndGate(t *testing.T) {
+	// An explicit 0 keeps the old unlimited behaviour; unset takes the shipped
+	// default, which TestEngineBudgetUnsetIsOn covers.
 	for _, k := range []string{"ARTEX_TASK_BUDGET_TOKENS", "ARTEX_TASK_BUDGET_TURNS", "ARTEX_INTENT_BUDGET_TOKENS", "ARTEX_INTENT_BUDGET_TURNS"} {
-		t.Setenv(k, "")
+		t.Setenv(k, "0")
 	}
 	ctx, task := context.Background(), &Task{ID: "7"}
 	noSteer := func() (string, bool) { return "", false }
@@ -129,5 +131,16 @@ func TestResetSettledRunReseedsBudgetFromUsage(t *testing.T) {
 	if got.Remaining.Tokens != got.Margin.Tokens || got.Dispatch {
 		t.Fatalf("reseed still past the wrap-up margin: remaining=%d margin=%d dispatch=%v",
 			got.Remaining.Tokens, got.Margin.Tokens, got.Dispatch)
+	}
+}
+
+func TestEngineBudgetUnsetIsOn(t *testing.T) {
+	// Unset means the shipped default budget, so the engine meters from the start.
+	for _, k := range []string{"ARTEX_TASK_BUDGET_TOKENS", "ARTEX_TASK_BUDGET_TURNS", "ARTEX_INTENT_BUDGET_TOKENS", "ARTEX_INTENT_BUDGET_TURNS"} {
+		t.Setenv(k, "")
+	}
+	e := NewEngine(nil)
+	if _, meter := e.budgetIntent(context.Background(), "7"); meter == nil {
+		t.Fatal("unset budget: want a meter under the shipped default, got nil")
 	}
 }
