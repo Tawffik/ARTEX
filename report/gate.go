@@ -67,6 +67,15 @@ type GateCheck struct {
 	Detail string `json:"detail"`
 }
 
+// CVSS is what the gate computed from the report's own vector: the vector, the score it produces,
+// and the band of that score. ARTEX stores these rather than scoring again, so there is one
+// implementation of the arithmetic and no way for a stored score and a checked score to drift.
+type CVSS struct {
+	Vector string  `json:"vector"`
+	Score  float64 `json:"score"`
+	Band   string  `json:"band"`
+}
+
 // GateOutcome is what the caller needs to decide whether the report may be saved.
 type GateOutcome struct {
 	Passed bool
@@ -75,6 +84,9 @@ type GateOutcome struct {
 	// Refusal is the text returned to the agent when Passed is false. It names every failed
 	// check and, when the duplicate arm failed, quotes dupe_gate.py's own closing line.
 	Refusal string
+	// CVSS is the vector, score and band the gate derived from the report. Nil when the report
+	// carried no parseable vector, which is itself a refusal.
+	CVSS *CVSS
 	// StagedPath is where the report was written before the gate ran.
 	StagedPath string
 }
@@ -162,6 +174,7 @@ type gateRow struct {
 	FailedChecks []string    `json:"failed_checks"`
 	Checks       []GateCheck `json:"checks"`
 	DupeGateLine string      `json:"dupe_gate_line"`
+	CVSS         *CVSS       `json:"cvss"`
 	ID           int64       `json:"id"`
 	OK           bool        `json:"ok"`
 }
@@ -231,7 +244,7 @@ func (g *Gate) Enforce(ctx context.Context, in GateInput) (GateOutcome, error) {
 				runErr, strings.TrimSpace(stdout.String()), strings.TrimSpace(stderr.String()))}, nil
 	}
 	row := payload.Rows[0]
-	out := GateOutcome{Passed: row.OK, RowID: row.ID, Checks: row.Checks, StagedPath: staged}
+	out := GateOutcome{Passed: row.OK, RowID: row.ID, Checks: row.Checks, StagedPath: staged, CVSS: row.CVSS}
 	if row.OK {
 		return out, nil
 	}
