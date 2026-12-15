@@ -14,6 +14,7 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/report"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -456,6 +457,12 @@ func (s *Server) toolUpdateFindingReport() actool.CoreTool {
 			"evidence_version": map[string]any{"type": "integer", "description": "evidence version returned by get_finding_traffic; prevents the report from overwriting newer evidence changes"},
 			"poe_level":        map[string]any{"type": "integer", "description": "proof-of-exploitation level 0-4: 1 error/timing/response variation, 2 structural manipulation, 3 actual data extracted, 4 critical impact. L3 is the minimum for verified. Omit or 0 when not proven."},
 			"evidence_quotes":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "exact lines copied from a bound proof/verification response body (get_finding_traffic). Never from memory; the server checks each one verbatim after whitespace normalization."},
+			"programme":        strParam("estate programme slug this finding belongs to (e.g. aiven); the report gate writes programmes/<programme>/findings/<candidate>/ and reads the report back from there"),
+			"candidate":        strParam("estate candidate slug for this finding (one folder per candidate, e.g. klaw-cross-tenant)"),
+			"dupe_disclosed":   strParam("closed|open: what the programme's published reports and disclosed hacktivity returned when you searched them"),
+			"dupe_own":         strParam("clear|closed|open: what a grep of _SUBMITTED.md and this repo for the endpoint or the claim returned"),
+			"dupe_verdict":     strParam("the duplicate verdict in the estate's own words: 'no duplicate', 'duplicate of <id>', or what would change it"),
+			"dupe_sources":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "the sources actually read for the duplicate check, one per entry"},
 		}, "finding_id", "report"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
@@ -464,6 +471,12 @@ func (s *Server) toolUpdateFindingReport() actool.CoreTool {
 				Report          string          `json:"report"`
 				PoELevel        *int            `json:"poe_level"`
 				EvidenceQuotes  []string        `json:"evidence_quotes"`
+				Programme       string          `json:"programme"`
+				Candidate       string          `json:"candidate"`
+				DupeDisclosed   string          `json:"dupe_disclosed"`
+				DupeOwn         string          `json:"dupe_own"`
+				DupeVerdict     string          `json:"dupe_verdict"`
+				DupeSources     []string        `json:"dupe_sources"`
 			}
 			_ = json.Unmarshal(in, &a)
 			nodeID := parseProfileID(a.FindingID) // reuses the "number or numeric string" parser
@@ -484,6 +497,32 @@ func (s *Server) toolUpdateFindingReport() actool.CoreTool {
 			}
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
+			}
+			// The report gate, before the write. When ARTEX_ESTATE_ROOT arms it, the finding is
+			// materialised as an estate candidate folder (report + the reporter's DUPECHECK.md) and
+			// the estate's own gate runs on it: the nine mandatory sections and what a triager
+			// rejects, plus scripts/dupe_gate.py. A refusal is returned as the tool error and the
+			// report is not written; there is no bypass, because a bypass is the log line this
+			// replaces. Unarmed (no estate configured), the save path is unchanged.
+			if gate := report.GateFor(s.estateRoot); gate != nil {
+				out, gerr := gate.Enforce(ctx, report.GateInput{
+					Programme: a.Programme,
+					Candidate: a.Candidate,
+					FindingID: nodeID,
+					Report:    a.Report,
+					Dupe: report.DupeAnswers{
+						DisclosedList: a.DupeDisclosed,
+						OwnRecord:     a.DupeOwn,
+						Verdict:       a.DupeVerdict,
+						Sources:       a.DupeSources,
+					},
+				})
+				if gerr != nil {
+					return actool.Errorf("report not saved: " + gerr.Error()), nil
+				}
+				if !out.Passed {
+					return actool.Errorf(out.Refusal), nil
+				}
 			}
 			n, err := s.m.pg.SetFindingReportVersionByNodeID(ctx, nodeID, a.Report, a.EvidenceVersion)
 			if err != nil {
