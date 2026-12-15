@@ -34,6 +34,7 @@ type configSnapshot struct {
 	PGDSNSource       string   `json:"pg_dsn_source"`
 	DataDir           string   `json:"data_dir"`
 	SkillDir          string   `json:"skill_dir"`
+	EstateRoot        string   `json:"estate_root"`
 	KeyDir            string   `json:"key_dir"`
 	Addr              string   `json:"addr"`
 	Proxy             string   `json:"proxy"`
@@ -140,6 +141,9 @@ func run() int {
 	}
 	// JWT signing key directory (also holds secret.key, see server.NewManager).
 	keyDir := config.KeyDir()
+	// Estate worktree the report gate writes into; empty leaves the gate unarmed and is
+	// logged as such, so an operator can see whether the guarantee is in force.
+	estateRoot := config.EstateRoot()
 	// Proxies whose X-Forwarded-For the login rate limit reads; empty trusts none.
 	trusted, err := server.ParseTrustedProxies(os.Getenv("ARTEX_TRUSTED_PROXIES"))
 	if err != nil {
@@ -166,6 +170,7 @@ func run() int {
 		PGDSNSource:       dsnSource,
 		DataDir:           *dataDir,
 		SkillDir:          skillDir,
+		EstateRoot:        estateRoot,
 		KeyDir:            keyDir,
 		Addr:              *addr,
 		Proxy:             *proxy,
@@ -212,7 +217,7 @@ func run() int {
 	}
 	defer mgr.Close()
 
-	srv := server.New(ctx, mgr, skillDir, *dataDir, keyDir, server.WithSecretScrub(), server.WithTrustedProxies(trusted), server.WithExecPrivilege(priv), server.WithIsolationStatus(isolation))
+	srv := server.New(ctx, mgr, skillDir, *dataDir, keyDir, server.WithSecretScrub(), server.WithTrustedProxies(trusted), server.WithExecPrivilege(priv), server.WithIsolationStatus(isolation), server.WithEstateRoot(estateRoot))
 	// ReadTimeout bounds how long the request headers and body may take to arrive.
 	// It does not limit how long a handler runs, so an event stream stays open.
 	// WriteTimeout is left unset: a write deadline would cut that stream.
