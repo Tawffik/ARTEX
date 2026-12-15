@@ -504,6 +504,7 @@ func (s *Server) toolUpdateFindingReport() actool.CoreTool {
 			// rejects, plus scripts/dupe_gate.py. A refusal is returned as the tool error and the
 			// report is not written; there is no bypass, because a bypass is the log line this
 			// replaces. Unarmed (no estate configured), the save path is unchanged.
+			var gateOut report.GateOutcome
 			if gate := report.GateFor(s.estateRoot); gate != nil {
 				out, gerr := gate.Enforce(ctx, report.GateInput{
 					Programme: a.Programme,
@@ -523,6 +524,7 @@ func (s *Server) toolUpdateFindingReport() actool.CoreTool {
 				if !out.Passed {
 					return actool.Errorf(out.Refusal), nil
 				}
+				gateOut = out
 			}
 			n, err := s.m.pg.SetFindingReportVersionByNodeID(ctx, nodeID, a.Report, a.EvidenceVersion)
 			if err != nil {
@@ -530,6 +532,14 @@ func (s *Server) toolUpdateFindingReport() actool.CoreTool {
 			}
 			if n == 0 {
 				return notFound, nil
+			}
+			// Item 2: severity is the band of the vector's score, written from the band itself. The
+			// gate refused a report whose stated severity contradicted its vector, so what lands here
+			// is the number a triager can recompute rather than the adjective the agent typed.
+			if gateOut.CVSS != nil {
+				if err := s.m.pg.SetFindingCVSS(findingID, gateOut.CVSS.Vector, gateOut.CVSS.Band, gateOut.CVSS.Score); err != nil {
+					return actool.Errorf("report saved, but the CVSS vector was not recorded: " + err.Error()), nil
+				}
 			}
 			// The report is saved above; verification only decides the status. A
 			// downgrade is recorded and reported, never used to drop the report.
