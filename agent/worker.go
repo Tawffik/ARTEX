@@ -62,6 +62,10 @@ type WebSearchOpts struct {
 
 type Worker struct {
 	findingRecorder FindingRecorder
+	// findingRecordedHook is handed to every per-run ToolSet: it runs as soon as
+	// report_finding writes a row, so the host can assess verification at report
+	// time (see ToolSet.SetFindingRecordedHook).
+	findingRecordedHook func(context.Context, int64)
 	// triage is the advisory decision-model client for closed-list judgements,
 	// handed to the per-run ToolSet (see agent/triage.go). nil = off.
 	triage      TriageClient
@@ -536,6 +540,7 @@ func (w *Worker) ExecuteWithMessage(ctx context.Context, name string, taskID int
 func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.AssetStore, ts *db.ExplorationStore, intent *db.Node, hooks harness.HookRunner, emit func(db.Activity), enr EnrichTrigger, notifyFinding func(int64, string), requestID, message string) (harness.TerminalReason, WriteCounts, error) {
 	tsx := NewToolSet(ts, name)
 	tsx.SetFindingRecorder(w.findingRecorder)
+	tsx.SetFindingRecordedHook(w.findingRecordedHook)
 	tsx.SetTriageClient(w.triage)
 	tsx.SetFactTraffic(w.factTraffic)
 	tsx.SetTaskID(taskID)

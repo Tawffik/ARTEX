@@ -189,6 +189,12 @@ type ToolSet struct {
 	// carrying (intentID, summary) so the round can spell out which intent found what.
 	// Wired for workers; nil elsewhere → falls back to notify (bare wake).
 	notifyFinding func(intentID int64, summary string)
+	// findingRecordedHook, if set, runs immediately after report_finding has
+	// written the finding row, with the standalone findings-table id. The host
+	// uses it to assess verification at report time, so a finding that never
+	// reaches update_finding_report is not left with the DB default "unverified"
+	// and an empty note (see server/finding_verification.go).
+	findingRecordedHook func(ctx context.Context, findingID int64)
 	// resumeTask, if set, revives the task after a graph change that should make a
 	// stopped task run again (currently: set_goals adds a goal). It flips a terminal/
 	// paused task back to running and (re)starts the engine loops — a plain notify()
@@ -231,6 +237,12 @@ func (t *ToolSet) SetNotify(fn func()) { t.notify = fn }
 
 // SetNotifyFinding wires the finding-wake callback (see ToolSet.notifyFinding).
 func (t *ToolSet) SetNotifyFinding(fn func(int64, string)) { t.notifyFinding = fn }
+
+// SetFindingRecordedHook wires the post-registration callback invoked with the
+// standalone finding id as soon as report_finding has written the row.
+func (t *ToolSet) SetFindingRecordedHook(fn func(ctx context.Context, findingID int64)) {
+	t.findingRecordedHook = fn
+}
 
 // EnrichTrigger is the enrichment engine seen from the tool layer (see package
 // enrich). Kept as an interface here to avoid coupling agent → enrich.
@@ -1609,6 +1621,9 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		}
 		if err != nil {
 			return actool.Errorf(err.Error()), nil
+		}
+		if t.findingRecordedHook != nil {
+			t.findingRecordedHook(ctx, recorded.FindingID)
 		}
 		if t.notifyFinding != nil {
 			iid := input.IntentID

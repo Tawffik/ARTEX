@@ -196,6 +196,40 @@ func (s *Server) assessFindingVerification(ctx context.Context, findingID int64,
 	return db.VerificationVerified, ""
 }
 
+// assessFindingOnReport runs the verification rules the moment report_finding has
+// written a finding, using only the evidence that exists at that point: the bound
+// traffic and the declared POE level. Quotes arrive later, with
+// update_finding_report, and can lift a finding from unverified to verified.
+//
+// Before this, a finding that never reached update_finding_report kept the DB
+// default "unverified" with an EMPTY note, which reads the same as a finding the
+// verifier refused. An empty note is now impossible: every finding carries a named
+// reason from the rules above.
+func (s *Server) assessFindingOnReport(ctx context.Context, findingID int64) {
+	if findingID <= 0 {
+		return
+	}
+	// SetFindingVerification writes poe_level as well as the status and note, so the
+	// row's own declared level is read first and passed through. Passing a literal 0
+	// would erase a level declared before this hook ran.
+	poe := 0
+	if f, err := s.m.pg.GetFinding(findingID); err != nil {
+		log.Printf("[verification] finding %d: POE level unreadable, assessing at L0: %v", findingID, err)
+	} else if f != nil {
+		poe = f.PoELevel
+	}
+	status, note := s.assessFindingVerification(ctx, findingID, poe, nil)
+	if strings.TrimSpace(note) == "" {
+		// Only reached for the verified path, which cannot happen at report time
+		// (no quotes yet); kept so a future rule change cannot silently produce an
+		// empty note again.
+		note = "no verdict from the verification rules at report time"
+	}
+	if err := s.m.pg.SetFindingVerification(findingID, status, poe, note); err != nil {
+		log.Printf("[verification] finding %d: report-time assessment not recorded: %v", findingID, err)
+	}
+}
+
 func quoteInBodies(nq string, bodies []boundBody) bool {
 	for _, bb := range bodies {
 		if !bb.nonText && strings.Contains(bb.text, nq) {

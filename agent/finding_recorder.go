@@ -24,3 +24,10 @@ func (t *ToolSet) SetFindingRecorder(r FindingRecorder)   { t.findingRecorder = 
 func (w *Worker) SetFindingRecorder(r FindingRecorder)    { w.findingRecorder = r }
 func (p *Planner) SetFindingRecorder(r FindingRecorder)   { p.findingRecorder = r }
 func (m *MainAgent) SetFindingRecorder(r FindingRecorder) { m.findingRecorder = r }
+
+// SetFindingRecordedHook hands the host's post-registration hook to every per-run
+// ToolSet this Worker builds, so a finding is assessed for verification the moment
+// report_finding writes it rather than only when update_finding_report is called.
+func (w *Worker) SetFindingRecordedHook(fn func(context.Context, int64)) {
+	w.findingRecordedHook = fn
+}
