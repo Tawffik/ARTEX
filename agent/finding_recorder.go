@@ -22,5 +22,11 @@ type TrafficCaptureChecker interface {
 
 func (t *ToolSet) SetFindingRecorder(r FindingRecorder)   { t.findingRecorder = r }
 func (w *Worker) SetFindingRecorder(r FindingRecorder)    { w.findingRecorder = r }
+
+// SetFindingVerificationDecl hands the report-time verification callback to every
+// per-run ToolSet this worker builds.
+func (w *Worker) SetFindingVerificationDecl(fn func(context.Context, int64, int, []string)) {
+	w.verificationDecl = fn
+}
 func (p *Planner) SetFindingRecorder(r FindingRecorder)   { p.findingRecorder = r }
 func (m *MainAgent) SetFindingRecorder(r FindingRecorder) { m.findingRecorder = r }

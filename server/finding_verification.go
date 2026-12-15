@@ -267,7 +267,7 @@ func (s *Server) seedFindingEvidenceSchema() {
 		if err := json.Unmarshal(obj["properties"], &properties); err != nil {
 			return
 		}
-		for _, name := range []string{"counterevidence", "confidence_rationale"} {
+		for _, name := range []string{"counterevidence", "confidence_rationale", "poe_level", "evidence_quotes"} {
 			if len(properties[name]) == 0 {
 				continue
 			}
@@ -276,6 +276,14 @@ WHERE key=$1 AND system AND NOT(COALESCE(schema->'properties','{}'::jsonb) ? $2)
 			if err != nil {
 				log.Printf("[evidence] upgrade report_finding.%s: %v", name, err)
 			}
+		}
+		// The verification declaration is required, not optional: an optional level
+		// defaults to 0, and L0 is exactly the value that reads as "declared
+		// nothing" - the same defect as an empty verification note.
+		if _, err := s.m.pg.Exec(`UPDATE tools
+SET schema=jsonb_set(schema,'{required}',((COALESCE(schema->'required','[]'::jsonb) - 'poe_level' - 'evidence_quotes') || '["poe_level","evidence_quotes"]'::jsonb)),updated_at=now()
+WHERE key='report_finding' AND system AND COALESCE(schema->'properties','{}'::jsonb) ? 'poe_level'`); err != nil {
+			log.Printf("[evidence] report_finding required fields: %v", err)
 		}
 		return
 	}

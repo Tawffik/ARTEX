@@ -801,6 +801,18 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	window := workerRuntime.CompactionWindow()
 	wk := agent.NewWorker(workerRuntime, "task-router", s.m.dir, tx, window, s.agentMaxTurns("worker"))
 	wk.SetFindingRecorder(s.evidenceStore())
+	// Assess verification where the finding is written: report_finding now carries
+	// poe_level and evidence_quotes, so a worker that reports and stops still gets
+	// a verdict instead of a row that reads "never looked".
+	wk.SetFindingVerificationDecl(func(ctx context.Context, findingID int64, poe int, quotes []string) {
+		status, note := s.assessFindingVerification(ctx, findingID, poe, quotes)
+		if note == "" {
+			note = "verified: every rule passed"
+		}
+		if err := s.m.pg.SetFindingVerification(findingID, status, poe, note); err != nil {
+			log.Printf("[verify] finding %d: assessment not recorded: %v", findingID, err)
+		}
+	})
 	wk.SetTriageClient(s.triageClient()) // advisory dedup on report_finding (nil = off)
 	s.applyTriageThreshold()             // stored suppression threshold (cheap, idempotent)
 	wk.SetCompactionWindowResolver(workerRuntime.CompactionWindow)

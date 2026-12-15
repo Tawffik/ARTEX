@@ -189,6 +189,9 @@ type ToolSet struct {
 	// carrying (intentID, summary) so the round can spell out which intent found what.
 	// Wired for workers; nil elsewhere → falls back to notify (bare wake).
 	notifyFinding func(intentID int64, summary string)
+	// verificationDecl, if set, assesses verification where report_finding writes the
+	// finding, using the POE level and quotes declared on that call.
+	verificationDecl func(context.Context, int64, int, []string)
 	// resumeTask, if set, revives the task after a graph change that should make a
 	// stopped task run again (currently: set_goals adds a goal). It flips a terminal/
 	// paused task back to running and (re)starts the engine loops — a plain notify()
@@ -231,6 +234,13 @@ func (t *ToolSet) SetNotify(fn func()) { t.notify = fn }
 
 // SetNotifyFinding wires the finding-wake callback (see ToolSet.notifyFinding).
 func (t *ToolSet) SetNotifyFinding(fn func(int64, string)) { t.notifyFinding = fn }
+
+// SetFindingVerificationDecl registers the callback that assesses a finding's
+// verification at the moment report_finding writes it, using the POE level and
+// the evidence quotes the caller declared on that same call.
+func (t *ToolSet) SetFindingVerificationDecl(fn func(context.Context, int64, int, []string)) {
+	t.verificationDecl = fn
+}
 
 // EnrichTrigger is the enrichment engine seen from the tool layer (see package
 // enrich). Kept as an interface here to avoid coupling agent → enrich.
@@ -1531,12 +1541,16 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		"counterevidence":      str("optional: what you tested that did not work (variants, paths, or bypasses that were blocked or came back negative). Fill it when your confidence is not high; omitting it never blocks reporting."),
 		"confidence_rationale": str("optional: why the conclusion holds (which observation rules out the benign explanation). Fill it when your confidence is not high; omitting it never blocks reporting."),
 		"force_register":       map[string]any{"type": "boolean", "description": "optional: register even though the advisory duplicate check would suppress this finding. Use it only after a suppression when the new evidence is in fact a distinct defect (different endpoint, parameter or root cause); the suppression answer says so and names the finding it matched."},
-	}, "vulnclass", "severity", "summary"), func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
+		"poe_level": map[string]any{"type": "integer", "description": "REQUIRED. Proof-of-exploitation level 0-4: 1 = error, timing or response variation; 2 = structural manipulation (boolean, UNION, parser difference); 3 = actual data extracted; 4 = critical impact (admin credentials, code execution). L3 is the minimum for a verified finding. Declare what you actually did; never raise it to get a verified status."},
+		"evidence_quotes": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "REQUIRED. Exact lines copied from the decoded body of a bound proof or verification response (read it with get_finding_traffic first). Each quote is matched as a substring against the decoded response bytes after whitespace normalization, so a paraphrase fails. Pass [] only when you cannot quote the proof; the finding then stays unverified with a named reason."},
+	}, "vulnclass", "severity", "summary", "poe_level", "evidence_quotes"), func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 		var a struct {
 			VulnClass, Name, Severity, Summary, Evidence string
 			Counterevidence                              string            `json:"counterevidence"`
 			ConfidenceRationale                          string            `json:"confidence_rationale"`
 			ForceRegister                                bool              `json:"force_register"`
+			PoELevel                                     int               `json:"poe_level"`
+			EvidenceQuotes                               []string          `json:"evidence_quotes"`
 			IntentID                                     json.RawMessage   `json:"intent_id"`
 			AssetIDs                                     []json.RawMessage `json:"asset_ids"`
 			TrafficRefs                                  []db.TrafficRef   `json:"traffic_refs"`
@@ -1636,6 +1650,13 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			if !findingTrafficBindingEnabled() {
 				result.EvidenceNote = "Finding saved without bound traffic. Automatic agent traffic binding is off: this finding remains visible but cannot close a goal unless traffic is bound manually later (or a non-HTTP goal is proven with an observed tool_output fact)."
 			}
+		}
+		// The verification declaration is made here, where the finding is written,
+		// rather than only on update_finding_report: a worker that reports and stops
+		// would otherwise leave the row at POE 0 with an empty note, which reads the
+		// same as a finding the verifier refused.
+		if t.verificationDecl != nil {
+			t.verificationDecl(ctx, recorded.FindingID, a.PoELevel, a.EvidenceQuotes)
 		}
 		raw, _ := json.Marshal(result)
 		return actool.Text(fmt.Sprintf("finding recorded: %d\n%s", recorded.NodeID, raw)), nil
