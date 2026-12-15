@@ -21,6 +21,9 @@
   "_comment_skill_dir": "Skill root directory (one skill per subdirectory, each with a SKILL.md). Precedence: environment variable ARTEX_SKILL_DIR > this field > default (skills/ next to the executable). Leave empty or delete this field to use the default. Relative paths resolve against the current working directory.",
   "skill_dir": "/opt/artex/skills",
 
+  "_comment_estate_root": "Estate worktree the report gate writes into. Before a report is saved, ARTEX writes programmes/<slug>/findings/<candidate>/REPORT-<id>.md and the reporter's DUPECHECK.md there, then runs scripts/report_gate.py from it. Precedence: environment variable ARTEX_ESTATE_ROOT > this field > empty. Empty leaves the gate unarmed: reports save as before, with no gate row. Set it and the guarantee is in force.",
+  "estate_root": "",
+
   "_comment_task_user_agents": "Leave empty to disable. To opt in, map a live task ID to an object with a nonempty origins list and an optional public reference. See docs/scanner-user-agent.md.",
   "task_user_agents": {}
 }
