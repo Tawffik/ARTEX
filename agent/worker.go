@@ -62,6 +62,7 @@ type WebSearchOpts struct {
 
 type Worker struct {
 	findingRecorder FindingRecorder
+	verificationDecl func(context.Context, int64, int, []string)
 	// triage is the advisory decision-model client for closed-list judgements,
 	// handed to the per-run ToolSet (see agent/triage.go). nil = off.
 	triage      TriageClient
@@ -535,6 +536,9 @@ func (w *Worker) ExecuteWithMessage(ctx context.Context, name string, taskID int
 func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.AssetStore, ts *db.ExplorationStore, intent *db.Node, hooks harness.HookRunner, emit func(db.Activity), enr EnrichTrigger, notifyFinding func(int64, string), requestID, message string) (harness.TerminalReason, WriteCounts, error) {
 	tsx := NewToolSet(ts, name)
 	tsx.SetFindingRecorder(w.findingRecorder)
+	if w.verificationDecl != nil {
+		tsx.SetFindingVerificationDecl(w.verificationDecl)
+	}
 	tsx.SetTriageClient(w.triage)
 	tsx.SetFactTraffic(w.factTraffic)
 	tsx.SetTaskID(taskID)
