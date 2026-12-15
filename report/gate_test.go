@@ -38,7 +38,7 @@ const completeReport = `# [HIGH] Cross-tenant read of tenant settings
 An authenticated tenant administrator can read another tenant's settings by supplying a foreign tenant_id to GET /api/v1/settings.
 
 ## Impact
-High. Any tenant administrator can read another organisation's settings, which is the first hop of a cross-tenant breach.
+High. Vector CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N (7.5). Any tenant administrator can read another organisation's settings, which is the first hop of a cross-tenant breach.
 
 ## Measured impact
 3 of 20 payload variants returned another tenant's settings (15%), executed live.
