@@ -70,6 +70,11 @@ services:
       ARTEX_TASK_BUDGET_TURNS: ${ARTEX_TASK_BUDGET_TURNS:-}
       ARTEX_INTENT_BUDGET_TOKENS: ${ARTEX_INTENT_BUDGET_TOKENS:-}
       ARTEX_INTENT_BUDGET_TURNS: ${ARTEX_INTENT_BUDGET_TURNS:-}
+      # Report gate: the estate worktree ARTEX writes candidate folders into before a report is
+      # saved. Empty = unarmed (reports save as before). Also settable as estate_root in
+      # config.json; this variable wins. The path must exist INSIDE the container, so mount the
+      # estate too, e.g. "- ../bounty-estate:/app/estate" under volumes below.
+      ARTEX_ESTATE_ROOT: ${ARTEX_ESTATE_ROOT:-}
     ports:
       - "${ARTEX_BIND_ADDR:-127.0.0.1}:8787:8787"
       - "127.0.0.1:8788:8788"
