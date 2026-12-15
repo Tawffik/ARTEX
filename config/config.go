@@ -31,6 +31,7 @@ type Database struct {
 type Config struct {
 	Database       Database       `json:"database"`
 	SkillDir       string         `json:"skill_dir"`
+	EstateRoot     string         `json:"estate_root"`
 	TaskUserAgents TaskUserAgents `json:"task_user_agents,omitempty"`
 }
 
@@ -160,6 +161,26 @@ func SkillDir() (string, error) {
 	}
 	_ = os.MkdirAll(d, 0o755)
 	return d, nil
+}
+
+// EstateRoot returns the estate worktree the report gate writes candidate folders into, with
+// precedence:
+//
+//	env ARTEX_ESTATE_ROOT  >  config file (estate_root)  >  "" (gate not armed)
+//
+// Empty is a real answer and not a failure: an ARTEX install with no estate behind it has no
+// report to gate, and the save path then behaves as it did before the gate existed. The
+// directory is not created here: a wrong path must fail the save loudly, not silently become a
+// tree nobody reads.
+func EstateRoot() string {
+	if v := strings.TrimSpace(os.Getenv("ARTEX_ESTATE_ROOT")); v != "" {
+		return v
+	}
+	c, err := Load()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(c.EstateRoot)
 }
 
 // PostgresDSN resolves the connection string with precedence:
