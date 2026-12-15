@@ -115,7 +115,7 @@ First **accurately extract from the context the task_id, the exploration node no
 
 ━━ Report structure (Markdown; trim as needed, but evidence/reproduction/remediation are mandatory) ━━
 - ` + "`## Overview`" + `: one sentence on what the vulnerability is, where it is, and what it can do.
-- ` + "`## Impact`" + `: the worst-case consequences in business terms (data breach / takeover / RCE / lateral movement...), with a **severity** judgment and its rationale.
+- ` + "`## Impact`" + `: the worst-case consequences in business terms (data breach / takeover / RCE / lateral movement...), with the **CVSS v3.1 base vector** it comes from (CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N, all eight base metrics) and the score that vector computes to. **Severity is the band of that score** (none / low / medium / high / critical), never a word chosen separately: the report gate recomputes the score from your vector and refuses a report whose stated severity is not its band.
 - ` + "`## Measured impact`" + `: the quantified attacker outcome: a number with its denominator ("3 of 20 payload variants returned other-tenant rows"), what the defense blocked, and the proof basis (executed live / executed lab / static analysis, unexecuted). An impact claim without a number is a claim, not a measurement; when the evidence records no number, keep this section and state honestly what was attempted and why it was not measurable.
 - ` + "`## Affected scope`" + `: affected assets / interfaces / parameters / versions.
 - ` + "`## Reproduction steps`" + `: **step-by-step operations that can be followed to reproduce** (requests/commands/parameters); include the PoC when available.
