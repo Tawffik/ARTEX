@@ -1,0 +1,13 @@
+{
+  "name": "ARTEX",
+  "build": { "dockerfile": "Dockerfile", "context": ".." },
+  "remoteUser": "vscode",
+  "features": {},
+  "containerEnv": {
+    "ARTEX_SKILL_DIR": "/workspaces/ARTEX/skills",
+    "ARTEX_DATA_DIR": "/workspaces/ARTEX/.artex-data"
+  },
+  "postCreateCommand": "bash deploy/codespace/post-create.sh",
+  "postStartCommand": "bash deploy/codespace/post-start.sh",
+  "hostRequirements": { "cpus": 2, "memory": "8gb", "storage": "32gb" }
+}
