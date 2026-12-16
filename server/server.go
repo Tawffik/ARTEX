@@ -54,7 +54,7 @@ type Server struct {
 	skillDir string // root directory for skill subdirectories
 	// estateRoot is the estate worktree the report gate writes into; empty leaves the gate unarmed.
 	estateRoot string
-	jwtKey   []byte // HS256 signing key loaded from / generated into keyDir/jwt.key
+	jwtKey     []byte // HS256 signing key loaded from / generated into keyDir/jwt.key
 
 	scrubSecrets bool // drop ARTEX_PG_DSN and the API keys from the environment once read (binary only)
 

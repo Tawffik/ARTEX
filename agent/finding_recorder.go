@@ -20,8 +20,8 @@ type TrafficCaptureChecker interface {
 	TrafficExists(ctx context.Context, trafficID string) (bool, error)
 }
 
-func (t *ToolSet) SetFindingRecorder(r FindingRecorder)   { t.findingRecorder = r }
-func (w *Worker) SetFindingRecorder(r FindingRecorder)    { w.findingRecorder = r }
+func (t *ToolSet) SetFindingRecorder(r FindingRecorder) { t.findingRecorder = r }
+func (w *Worker) SetFindingRecorder(r FindingRecorder)  { w.findingRecorder = r }
 
 // SetFindingVerificationDecl hands the report-time verification callback to every
 // per-run ToolSet this worker builds.

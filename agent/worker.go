@@ -61,7 +61,7 @@ type WebSearchOpts struct {
 }
 
 type Worker struct {
-	findingRecorder FindingRecorder
+	findingRecorder  FindingRecorder
 	verificationDecl func(context.Context, int64, int, []string)
 	// triage is the advisory decision-model client for closed-list judgements,
 	// handed to the per-run ToolSet (see agent/triage.go). nil = off.

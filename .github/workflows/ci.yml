@@ -116,6 +116,13 @@ jobs:
       # service, so parallel package runs delete each other's rows.
       - run: go test -p 1 ./...
 
+  # RED ON PURPOSE. This job is expected to fail until the finding below is fixed or shown to be safe. It is not a
+  # broken check and it is not to be deleted in a cleanup: it is the only thing in this repository pointing at
+  #   db/company_scope.go:196:33: db.scopeHostname calls idna.Profile.ToASCII   (govulncheck)
+  # An untrusted hostname reaching idna.ToASCII is the classic IDNA path: a profile that panics on a long label, or
+  # silently folds two different hosts onto one scope key, which in a scope-matching tool is a wrong-target bug as much
+  # as a crash. Until that call sanitises its input or is shown to, this job stays red and the red is the record.
+  # Removing it to get a green build would delete the evidence, which is the one thing a green build cannot replace.
   govulncheck:
     runs-on: ubuntu-latest
     permissions:
