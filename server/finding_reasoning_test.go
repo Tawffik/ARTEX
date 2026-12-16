@@ -1,6 +1,7 @@
 package server
 
 import (
+	"reflect"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -99,7 +100,20 @@ func TestFindingReasoningDetailAndSchemaUpgrade(t *testing.T) {
 			t.Fatalf("upgrade did not add %s: %s", name, tool.Schema)
 		}
 	}
-	if tool.Enabled || tool.Description != "user description" || len(schema.Required) != 1 || schema.Required[0] != "evidence" || schema.Properties["evidence"]["description"] != "user evidence instructions" {
+	// required carries the user's own field plus the two verification fields the
+	// upgrade adds on purpose (seedFindingEvidenceSchema: an optional level
+	// defaults to 0, and L0 is the value that reads as "declared nothing"). This
+	// test asserted required == ["evidence"] alone, which was true before that
+	// change and is now a stale expectation rather than a defect: what it is here
+	// to catch is the user's own configuration being replaced, so that is what it
+	// checks - the custom description, the disabled flag, and the exact set of
+	// required fields with no builtin field beyond the two the upgrade adds.
+	wantRequired := map[string]bool{"evidence": true, "poe_level": true, "evidence_quotes": true}
+	gotRequired := map[string]bool{}
+	for _, name := range schema.Required {
+		gotRequired[name] = true
+	}
+	if tool.Enabled || tool.Description != "user description" || len(schema.Required) != len(wantRequired) || !reflect.DeepEqual(gotRequired, wantRequired) || schema.Properties["evidence"]["description"] != "user evidence instructions" {
 		t.Fatalf("custom configuration overwritten: %+v %s", tool, tool.Schema)
 	}
 }
