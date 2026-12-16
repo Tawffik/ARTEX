@@ -70,17 +70,46 @@ func utf8Clean(s string) string {
 // genuine when preceded by an even number of backslashes, so an escaped-backslash
 // run such as \\u0000 (the literal text u0000) is left intact.
 func jsonbClean(b []byte) []byte {
-	if !bytes.Contains(b, []byte("\\u0000")) {
+	if !bytes.Contains(b, []byte("\\u")) {
 		return b
 	}
 	out := make([]byte, 0, len(b))
 	bs := 0 // consecutive backslashes already emitted before position i
 	for i := 0; i < len(b); i++ {
-		if b[i] == '\\' && bs%2 == 0 && i+5 < len(b) &&
-			b[i+1] == 'u' && b[i+2] == '0' && b[i+3] == '0' && b[i+4] == '0' && b[i+5] == '0' {
-			i += 5 // skip the whole \u0000
-			bs = 0
-			continue
+		if b[i] == '\\' && bs%2 == 0 && i+5 < len(b) && b[i+1] == 'u' {
+			code, ok := hex4(b[i+2 : i+6])
+			if ok {
+				switch {
+				// U+0000 is not representable in jsonb at all.
+				case code == 0x0000:
+					i += 5
+					bs = 0
+					continue
+				// A high surrogate is only legal when the next escape is a low
+				// surrogate. Alone it is an "unsupported Unicode escape sequence"
+				// (SQLSTATE 22P05) exactly like \u0000, which is how a byte
+				// stream decoded into a string poisons the whole checkpoint.
+				case code >= 0xD800 && code <= 0xDBFF:
+					lo, okLo := 0, false
+					if i+11 < len(b) && b[i+6] == '\\' && b[i+7] == 'u' {
+						lo, okLo = hex4(b[i+8 : i+12])
+					}
+					if okLo && lo >= 0xDC00 && lo <= 0xDFFF {
+						out = append(out, b[i:i+12]...)
+						i += 11
+						bs = 0
+						continue
+					}
+					i += 5
+					bs = 0
+					continue
+				// A low surrogate with no high surrogate before it is equally illegal.
+				case code >= 0xDC00 && code <= 0xDFFF:
+					i += 5
+					bs = 0
+					continue
+				}
+			}
 		}
 		if b[i] == '\\' {
 			bs++
@@ -90,6 +119,28 @@ func jsonbClean(b []byte) []byte {
 		out = append(out, b[i])
 	}
 	return out
+}
+
+// hex4 decodes four hex digits, reporting whether all four were hex.
+func hex4(p []byte) (int, bool) {
+	if len(p) != 4 {
+		return 0, false
+	}
+	v := 0
+	for _, c := range p {
+		v <<= 4
+		switch {
+		case c >= '0' && c <= '9':
+			v |= int(c - '0')
+		case c >= 'a' && c <= 'f':
+			v |= int(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			v |= int(c-'A') + 10
+		default:
+			return 0, false
+		}
+	}
+	return v, true
 }
 
 // Node is a typed reasoning node (= old task_nodes). kind ∈ goal|intent|finding|hint.

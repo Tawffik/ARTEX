@@ -294,3 +294,20 @@ func TestNodesPageQueryMatchesID(t *testing.T) {
 		t.Fatalf("non-existent id: total=%d nodes=%+v, want empty", total, nodes)
 	}
 }
+
+func TestJsonbCleanDropsUnrepresentableEscapes(t *testing.T) {
+	cases := []struct{ name, in, want string }{
+		{"nul byte", `{"a":"x\u0000y"}`, `{"a":"xy"}`},
+		{"lone high surrogate", `{"a":"x\ud800y"}`, `{"a":"xy"}`},
+		{"lone low surrogate", `{"a":"x\udc80y"}`, `{"a":"xy"}`},
+		{"valid pair kept", `{"a":"x\ud83d\ude00y"}`, `{"a":"x\ud83d\ude00y"}`},
+		{"high surrogate then plain", `{"a":"\ud800b"}`, `{"a":"b"}`},
+		{"escaped backslash then u", `{"a":"\\u0000"}`, `{"a":"\\u0000"}`},
+		{"nothing to strip", `{"a":"plain"}`, `{"a":"plain"}`},
+	}
+	for _, c := range cases {
+		if got := string(jsonbClean([]byte(c.in))); got != c.want {
+			t.Errorf("%s: jsonbClean(%s) = %s, want %s", c.name, c.in, got, c.want)
+		}
+	}
+}
