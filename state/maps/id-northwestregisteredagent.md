@@ -218,9 +218,9 @@ static public marketing list rather than internal flags. Control: the same reque
 without the handle header, and one request to a sibling `/api/v1/` path that should
 401 - to show the endpoint is selectively open rather than the whole API being public.
 
-Status: **observed, not submitted.** The duplicate gate is unread and the hunt order
-forbids a live test of a candidate before it is. This is the strongest artefact the map
-has produced and it costs nothing to hold.
+Status: **observed, controlled, drafted, not submitted.** The control is done and is
+recorded in the section "H4 - control result and classification" below. The duplicate gate
+is still unread and the hunt order forbids a live test of a candidate before it is.
 
 ## Scope note
 
@@ -228,3 +228,54 @@ Everything above is on `accounts.northwestregisteredagent.com` (named in scope) 
 bundle served from `ct-frontend.corporatetools.com` (`*.corporatetools.com`). The
 payment iframe host named in the www config, `embed.securepay.onlineaccount-payments.com`,
 was **not** contacted - it is not `onlineaccount.net` and not a corporatetools host.
+
+---
+
+# H4 - control result and classification (2026-12-17)
+
+Requests: 6 public GETs, 1.2 s apart. No candidate vulnerability tested.
+
+## How H4 was found - the method, for the first page of the next map
+
+The app told us where to look: an inline comment in the root page named the realm wiring, the bundle
+showed keycloak-js taking `clientId` at runtime, and the same root page set
+`window.__kcFeaturesRequest = fetch('/api/v1/features')`. **Follow the app's own config path before
+guessing at endpoints** - a pre-login config fetch is a public endpoint by construction, and a features
+endpoint that names its own security posture is the first thing to read on the next target, not a lucky
+find.
+
+## Control: the payload is not shaped by the caller
+
+| arm | headers | status | bytes | sha256 (16) |
+|---|---|---|---|---|
+| A | handle + our UA | 200 | 11333 | `7c21eb69087c31ce` |
+| B | handle + Chrome UA | 200 | 11333 | `7c21eb69087c31ce` |
+| C | no handle, full browser headers, no cookie, fresh connection | 200 | 11333 | `7c21eb69087c31ce` |
+| D | no headers (default python UA) | 403 | 5169 | CF interstitial |
+| E | handle, no UA override | 403 | 5238 | CF interstitial |
+
+Byte-identical in A/B/C. The 403s are Cloudflare bot management on client shape, not auth. Prefix route:
+`/api/v1/features/nope` returns the identical object. Sibling `/api/v1/` paths give a Cloudflare 403 page,
+not a JSON 401 - **that arm is inconclusive and is recorded as such**; unauthenticated access rests on arm C
+alone. `/api/v2/features` -> `403 AccessDenied`, S3 via CloudFront.
+
+## Classification: finding shape, not a marketing list
+
+Counted from the payload: 39 flags name internal MCP tool groups (30 true, 3 of them admin groups, 9 false
+marking the dark part of the same surface); 12 describe authentication control state (9 `2fa_*`, 3
+`security_*`), including a customer-vs-employee legacy-login pair that disagrees with itself and a signup
+caller-authentication control that is neither enforced nor disabled; 22 describe a separate card-tokenisation
+service including a degraded-mTLS mode and a credential-swap capability, both false; the remaining 219 are
+product and operations toggles.
+
+Polarity is read from naming convention and is an **interpretation, not an observation**. Falsifier: an
+authenticated copy of the same payload, or a behavioural test of the employee legacy login path. Neither was
+run - the first needs an account on this provider, the second is a live test and the duplicate gate is unread.
+If the flags turn out to be presentation-only, the employee-login line drops to a UI artefact and H4 drops to
+informational. The draft claims reconnaissance value, not a bypass.
+
+Draft held unsubmitted, outside this repository (public repo - no full dump of a live target's internals in
+it). Pointer record: `state/findings/H4-INDEX.md`. Payload sha256 `7c21eb69...c1098`, draft sha256 `f7a11c46...d44`.
+
+Next read this unlocks: `mcp.northwestregisteredagent.com`, in scope, `max_severity: critical`, and the
+payload names exactly the tool groups it would expose.
