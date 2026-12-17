@@ -1,0 +1,94 @@
+# Bring FreeLLMAPI up on the runner, wait for it to answer, then seed the
+# provider keys from Actions secrets.
+#
+# Two things this workflow must not get wrong, both learned the hard way:
+#   1. Nothing is listening on 127.0.0.1:3001 on a hosted runner. The gateway is
+#      started here, and the seeder waits for /v1/models to answer before it runs.
+#   2. The gateway never reads provider credentials from the environment. Keys
+#      live encrypted in its api_keys table (server/src/routes/keys.ts:815 writes
+#      them, server/src/services/router.ts:1877 decrypts them per request), so the
+#      seeder is the only path from a secret to a usable provider.
+name: artex-gateway-seed
+
+on:
+  workflow_dispatch:
+
+jobs:
+  seed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GATEWAY_DIR: ${{ github.workspace }}/.gateway
+      GATEWAY_PORT: "3001"
+      ARTEX_GATEWAY_URL: http://127.0.0.1:3001
+      ARTEX_ENCRYPTION_KEY: ${{ secrets.ARTEX_ENCRYPTION_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Assert the encryption key is present and stable
+        run: |
+          if [ -z "$ARTEX_ENCRYPTION_KEY" ]; then
+            echo "::error::ARTEX_ENCRYPTION_KEY is missing. Keys sealed under one encryption key are unreadable under another."
+            exit 1
+          fi
+          if ! printf '%s' "$ARTEX_ENCRYPTION_KEY" | grep -Eq '^[0-9a-fA-F]{64}$'; then
+            echo "::error::ARTEX_ENCRYPTION_KEY must be 64 hex characters."
+            exit 1
+          fi
+
+      - name: Start the gateway
+        run: |
+          git clone --depth 1 https://github.com/tashfeenahmed/freellmapi.git "$GATEWAY_DIR"
+          cd "$GATEWAY_DIR"
+          npm install --silent
+          printf 'ENCRYPTION_KEY=%s\nPORT=%s\n' "$ARTEX_ENCRYPTION_KEY" "$GATEWAY_PORT" > .env
+          setsid nohup npm run dev > gateway.log 2>&1 < /dev/null &
+          echo "gateway starting"
+
+      - name: Wait until the gateway answers
+        run: |
+          for i in $(seq 1 90); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -m 3 http://127.0.0.1:3001/v1/models || true)
+            # 401 is the healthy answer: the endpoint is up and wants the unified key.
+            if [ "$code" = "401" ] || [ "$code" = "200" ]; then
+              echo "gateway answered HTTP $code after ${i}s"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::gateway never answered on 127.0.0.1:3001"
+          tail -50 "$GATEWAY_DIR/gateway.log" || true
+          exit 1
+
+      - name: Seed provider keys
+        env:
+          ARTEX_GATEWAY_EMAIL: ${{ secrets.ARTEX_GATEWAY_EMAIL }}
+          ARTEX_GATEWAY_PASSWORD: ${{ secrets.ARTEX_GATEWAY_PASSWORD }}
+          ARTEX_KEY_GROQ_1: ${{ secrets.ARTEX_KEY_GROQ_1 }}
+          ARTEX_KEY_OPENROUTER_1: ${{ secrets.ARTEX_KEY_OPENROUTER_1 }}
+          ARTEX_KEY_NVIDIA_1: ${{ secrets.ARTEX_KEY_NVIDIA_1 }}
+          ARTEX_KEY_DEEPSEEK_1: ${{ secrets.ARTEX_KEY_DEEPSEEK_1 }}
+        run: node deploy/codespace/gateway/seed-keys.mjs
+
+      - name: Prove one real call through the gateway
+        env:
+          ARTEX_GATEWAY_EMAIL: ${{ secrets.ARTEX_GATEWAY_EMAIL }}
+          ARTEX_GATEWAY_PASSWORD: ${{ secrets.ARTEX_GATEWAY_PASSWORD }}
+        run: |
+          node -e '
+          const B = "http://127.0.0.1:3001";
+          (async () => {
+            const r = await fetch(B + "/api/auth/login", {method:"POST", headers:{"Content-Type":"application/json"},
+              body: JSON.stringify({email: process.env.ARTEX_GATEWAY_EMAIL, password: process.env.ARTEX_GATEWAY_PASSWORD})});
+            const b = await r.json();
+            const ck = (r.headers.getSetCookie ? r.headers.getSetCookie() : []).map(c => c.split(";")[0]).join("; ");
+            const h = {...(ck ? {Cookie: ck} : {}), ...(b.token ? {Authorization: "Bearer " + b.token} : {})};
+            const keys = await (await fetch(B + "/api/keys", {headers: h})).json();
+            const rows = Array.isArray(keys) ? keys : (keys.keys || keys.data || []);
+            console.log("seeded platforms:", [...new Set(rows.map(k => k.platform))].join(","));
+            if (rows.length === 0) { console.log("::error::no keys seeded"); process.exit(1); }
+          })();'
