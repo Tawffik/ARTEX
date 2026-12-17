@@ -1,0 +1,88 @@
+name: key-check
+
+# Three-fact test for every provider key the estate holds as a repo secret:
+# the model id we asked for, the id the response reports, and a question with
+# one exact answer so a downgraded or substituted model shows up. A key passes
+# only if the body carries the right answer and does not read like a refusal -
+# HTTP 200 alone is not a pass.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  key-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Probe each key
+        env:
+          K_GROQ: ${{ secrets.ARTEX_KEY_GROQ_1 }}
+          K_OPENROUTER: ${{ secrets.ARTEX_KEY_OPENROUTER_1 }}
+          K_NVIDIA: ${{ secrets.ARTEX_KEY_NVIDIA_1 }}
+          K_GOOGLE: ${{ secrets.ARTEX_KEY_GOOGLE_1 }}
+          K_DEEPSEEK: ${{ secrets.ARTEX_KEY_DEEPSEEK_1 }}
+          K_AIHUBMIX_1: ${{ secrets.ARTEX_KEY_AIHUBMIX_1 }}
+          K_AIHUBMIX_2: ${{ secrets.ARTEX_KEY_AIHUBMIX_2 }}
+          K_POLLINATIONS: ${{ secrets.ARTEX_KEY_POLLINATIONS_1 }}
+          K_BEATAPI: ${{ secrets.ARTEX_KEY_BEATAPI_1 }}
+        run: |
+          set -u
+          Q='What is 17*23-8? Reply with only the number, nothing else.'
+          WANT='383'
+          echo "| key | provider | asked | served | answer | verdict |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|---|---|---|---|" >> "$GITHUB_STEP_SUMMARY"
+
+          probe_openai() { # name provider base model key
+            name="$1"; provider="$2"; base="$3"; model="$4"; key="$5"
+            if [ -z "${key:-}" ]; then
+              echo "| $name | $provider | $model | - | - | no secret |" >> "$GITHUB_STEP_SUMMARY"; return
+            fi
+            body=$(jq -nc --arg m "$model" --arg q "$Q" '{model:$m,messages:[{role:"user",content:$q}],max_tokens:200,temperature:0}')
+            resp=$(curl -sS -m 60 -w '\n%{http_code}' -H 'Content-Type: application/json' -H "Authorization: Bearer $key" \
+                     -H 'User-Agent: Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0' -d "$body" "$base/chat/completions" || true)
+            code=$(printf '%s' "$resp" | tail -1)
+            json=$(printf '%s' "$resp" | sed '$d')
+            served=$(printf '%s' "$json" | jq -r '.model // ""' 2>/dev/null)
+            ans=$(printf '%s' "$json" | jq -r '.choices[0].message.content // .error.message // ""' 2>/dev/null | tr -d '\n' | cut -c1-80)
+            verdict='unverified'
+            case "$code" in
+              200) if printf '%s' "$ans" | grep -q "$WANT"; then verdict='live'; else verdict='refused-or-wrong'; fi ;;
+              401|402|403) verdict="dead ($code)" ;;
+              429) verdict='throttled' ;;
+              *) verdict="error ($code)" ;;
+            esac
+            echo "| $name | $provider | $model | ${served:-none} | ${ans:-empty} | $verdict |" >> "$GITHUB_STEP_SUMMARY"
+          }
+
+          probe_openai GROQ_1 groq https://api.groq.com/openai/v1 openai/gpt-oss-120b "${K_GROQ:-}"
+          probe_openai OPENROUTER_1 openrouter https://openrouter.ai/api/v1 nvidia/nemotron-3-ultra-550b-a55b:free "${K_OPENROUTER:-}"
+          probe_openai NVIDIA_1 nvidia https://integrate.api.nvidia.com/v1 z-ai/glm-5.3-flash "${K_NVIDIA:-}"
+          probe_openai DEEPSEEK_1 deepseek https://api.deepseek.com/v1 deepseek-chat "${K_DEEPSEEK:-}"
+          probe_openai AIHUBMIX_1 aihubmix https://aihubmix.com/v1 coding-glm-5.3-flash-free "${K_AIHUBMIX_1:-}"
+          probe_openai AIHUBMIX_2 aihubmix https://aihubmix.com/v1 coding-glm-5.3-flash-free "${K_AIHUBMIX_2:-}"
+          probe_openai POLLINATIONS_1 pollinations https://gen.pollinations.ai/v1 z-ai/glm-5.3-flash "${K_POLLINATIONS:-}"
+          probe_openai BEATAPI_1 beatapi https://api.beatapi.io/v1 glm-5.3-flash-free "${K_BEATAPI:-}"
+
+          # Google is a different shape: key in the query string, generateContent.
+          if [ -n "${K_GOOGLE:-}" ]; then
+            resp=$(curl -sS -m 60 -w '\n%{http_code}' -H 'Content-Type: application/json' \
+              -d "{\"contents\":[{\"parts\":[{\"text\":\"$Q\"}]}]}" \
+              "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${K_GOOGLE}" || true)
+            code=$(printf '%s' "$resp" | tail -1); json=$(printf '%s' "$resp" | sed '$d')
+            served=$(printf '%s' "$json" | jq -r '.modelVersion // ""' 2>/dev/null)
+            ans=$(printf '%s' "$json" | jq -r '.candidates[0].content.parts[0].text // .error.message // ""' 2>/dev/null | tr -d '\n' | cut -c1-80)
+            verdict='unverified'
+            case "$code" in
+              200) if printf '%s' "$ans" | grep -q "$WANT"; then verdict='live'; else verdict='refused-or-wrong'; fi ;;
+              401|402|403) verdict="dead ($code)" ;;
+              429) verdict='throttled' ;;
+              *) verdict="error ($code)" ;;
+            esac
+            echo "| GOOGLE_1 | google | gemini-3.5-flash-lite | ${served:-none} | ${ans:-empty} | $verdict |" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          echo "done"
+          cat "$GITHUB_STEP_SUMMARY"
