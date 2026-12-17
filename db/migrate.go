@@ -23,8 +23,9 @@ var embeddedMigrationFiles embed.FS
 // Embedded migration files that EnsureLLMRecordsTable / EnsureLLMUsageTable
 // re-run on demand.
 const (
-	llmRecordsMigration = "0001_llm_records.sql"
-	llmUsageMigration   = "0002_llm_usage.sql"
+	llmRecordsMigration         = "0001_llm_records.sql"
+	llmUsageMigration           = "0002_llm_usage.sql"
+	llmUsageProviderMigration   = "0017_llm_usage_provider.sql"
 )
 
 // migrationsFS is the embedded migrations directory, rooted so file names are

@@ -18,6 +18,7 @@ type LLMUsage struct {
 	ExplorationID int64  `json:"exploration_id"` // exploration id parsed from the session (0 = unknown/non-task)
 	Worker        string `json:"worker"`         // agent lane: worker / planner / mainagent / goals
 	Model         string `json:"model"`
+	Provider      string `json:"provider"` // provider that served the call (direct path or gateway)
 	ProfileName   string `json:"profile_name"`
 	LatencyMs     int    `json:"latency_ms"`
 	InputTokens   int    `json:"input_tokens"`
@@ -31,7 +32,12 @@ type LLMUsage struct {
 // by re-running the idempotent migration 0002_llm_usage.sql (see
 // EnsureLLMRecordsTable for the locking rule).
 func (d *DB) EnsureLLMUsageTable() error {
-	return d.execEmbeddedMigration(llmUsageMigration)
+	if err := d.execEmbeddedMigration(llmUsageMigration); err != nil {
+		return err
+	}
+	// The provider column lives in a later migration; a table created here has
+	// not seen it yet, so apply it too (both files are idempotent).
+	return d.execEmbeddedMigration(llmUsageProviderMigration)
 }
 
 // TaskLLMSpend is the token and turn total the in-memory task ledger would
@@ -60,9 +66,9 @@ func (d *DB) InsertLLMUsage(u *LLMUsage) error {
 		expID = u.ExplorationID
 	}
 	_, err := d.Exec(`
-INSERT INTO llm_usage(task_id, exploration_id, worker, model, profile_name, latency_ms, input_tokens, output_tokens, cache_read, cache_write, status)
-VALUES (NULLIF($1,''),$2,NULLIF($3,''),NULLIF($4,''),NULLIF($5,''),$6,$7,$8,$9,$10,$11)`,
-		u.TaskID, expID, u.Worker, u.Model, u.ProfileName,
+INSERT INTO llm_usage(task_id, exploration_id, worker, model, provider, profile_name, latency_ms, input_tokens, output_tokens, cache_read, cache_write, status)
+VALUES (NULLIF($1,''),$2,NULLIF($3,''),NULLIF($4,''),NULLIF($5,''),NULLIF($6,''),$7,$8,$9,$10,$11,$12)`,
+		u.TaskID, expID, u.Worker, u.Model, u.Provider, u.ProfileName,
 		u.LatencyMs, u.InputTokens, u.OutputTokens, u.CacheRead, u.CacheWrite, u.Status)
 	return err
 }
