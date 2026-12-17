@@ -1764,6 +1764,11 @@ type createTaskReq struct {
 	CategoryID           *int64   `json:"category_id,omitempty"`
 	Description          string   `json:"description"`
 	Goal                 string   `json:"goal"`
+	// Target: the target host, IP or URL, given explicitly. It wins over anything parsed out of the
+	// goal prose, because prose cites files and names as well as targets and a seeder cannot tell a
+	// citation from a target: a goal that cites `docs/BRIEF.md` once seeded the host `brief.md`, and the
+	// round planned against a filename for dozens of calls before anyone saw why.
+	Target               string   `json:"target,omitempty"`
 	LLMProfileID         *int64   `json:"llm_profile_id,omitempty"`  // the LLM profile to run this task on; omitted/null = use the active profile
 	LLMProfileIDs        []int64  `json:"llm_profile_ids,omitempty"` // ordered task-level profile chain; the first entry takes effect initially
 	SourceTaskIDs        []string `json:"source_task_ids,omitempty"` // direct, read-only inherited source tasks
@@ -1842,6 +1847,16 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid task-level intercept rules: "+err.Error())
 		return
 	}
+	// A task with no usable target cannot do anything but burn planner calls, so it is refused here,
+	// loudly, before the first one - the same way a round refuses to plan without a falsifier.
+	seedText := strings.TrimSpace(req.Target + " " + req.Description + " " + req.Goal)
+	if t := strings.TrimSpace(req.Target); t != "" {
+		seedText = t
+	}
+	if _, _, _, ok := parseTarget(seedText); !ok {
+		writeErr(w, 400, noUsableTargetMessage(seedText, strings.TrimSpace(req.Target) != ""))
+		return
+	}
 	t, err := s.m.CreateTaskWithOptions(req.Description, req.Goal, db.TaskCreateOptions{
 		Name: strings.TrimSpace(req.Name), CategoryID: req.CategoryID,
 		SourceTaskIDs: sourceIDs, CompanyIDs: req.CompanyIDs, LLMProfileIDs: req.LLMProfileIDs,
@@ -1880,7 +1895,7 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	}
 	// Shared post-create flow (seed + seed intent + background goal decomposition + engine.Run), reusing the same launchTask as spawn_task.
 	// launchTask is async internally and never blocks the UI — goal decomposition visibly proceeds in the background.
-	s.launchTask(t, req.Description+" "+req.Goal, req.SeedFirstIntent != nil && *req.SeedFirstIntent)
+	s.launchTask(t, seedText, req.SeedFirstIntent != nil && *req.SeedFirstIntent)
 	writeJSON(w, 201, taskDTO(t, s.resolvedTaskStatus(t)))
 }
 
@@ -1976,8 +1991,55 @@ func trimURLTail(s string) string {
 	return s
 }
 
+// fileCitationExts are suffixes that make a dot-separated token a file name rather than a host.
+// `brief.md` passes a naive dot test and is a file citation, which is how a round ended up planning
+// against a document path.
+var fileCitationExts = map[string]bool{
+	"md": true, "markdown": true, "txt": true, "json": true, "jsonl": true, "yaml": true, "yml": true,
+	"go": true, "py": true, "sh": true, "patch": true, "diff": true, "log": true, "csv": true,
+	"ts": true, "js": true, "html": true, "htm": true, "png": true, "jpg": true, "pdf": true,
+}
+
+// isFileCitation reports whether a candidate host found at offset start in text is really a path or a
+// file name: preceded by a path separator, or ending in a known file extension.
+func isFileCitation(text string, start int, host string) bool {
+	if start > 0 {
+		switch text[start-1] {
+		case '/', '\\':
+			return true
+		}
+	}
+	if i := strings.LastIndex(host, "."); i >= 0 {
+		if fileCitationExts[strings.ToLower(host[i+1:])] {
+			return true
+		}
+	}
+	return false
+}
+
+// noUsableTargetMessage names what it saw, because "no target" is a message someone works around and
+// "the only path-like token was a file citation" is a message that fixes itself.
+func noUsableTargetMessage(text string, hadExplicit bool) string {
+	if hadExplicit {
+		return "no usable target: the `target` field is set but is not a host, IP or URL"
+	}
+	if m := reDomain.FindStringSubmatchIndex(text); m != nil {
+		// Include the path in front of the match: `docs/BRIEF.md` is the citation a person
+		// needs to see, not just the file name.
+		start := m[0]
+		for start > 0 && text[start-1] != ' ' && text[start-1] != '\t' && text[start-1] != '\n' {
+			start--
+		}
+		tok := text[start:m[1]]
+		return fmt.Sprintf("no usable target: the only path-like token in the goal was %q, which is a file "+
+			"citation rather than a host. Pass `target` explicitly.", tok)
+	}
+	return "no usable target: the goal names no host, IP or URL. Pass `target` explicitly."
+}
+
 // parseTarget extracts a target (scheme, host, port) from free text, supporting
-// full URLs, IP[:port] and domain[:port]. ok=false when nothing parseable.
+// full URLs, IP[:port] and domain[:port]. ok=false when nothing parseable, and a
+// file citation is never a target.
 func parseTarget(text string) (scheme, host string, port int, ok bool) {
 	text = strings.TrimSpace(text)
 	if m := reURL.FindString(text); m != "" {
@@ -1994,12 +2056,15 @@ func parseTarget(text string) (scheme, host string, port int, ok bool) {
 		port = portOr(m[2], 80)
 		return schemeForPort(port), host, port, true
 	}
-	if m := reDomain.FindStringSubmatch(text); m != nil {
-		host = strings.ToLower(m[1])
-		if m[2] == "" {
+	if m := reDomain.FindStringSubmatchIndex(text); m != nil {
+		host = strings.ToLower(text[m[2]:m[3]])
+		if isFileCitation(text, m[0], host) {
+			return "", "", 0, false
+		}
+		if m[4] == -1 || m[4] == m[5] {
 			return "https", host, 443, true
 		}
-		port = portOr(m[2], 443)
+		port = portOr(text[m[4]:m[5]], 443)
 		return schemeForPort(port), host, port, true
 	}
 	return "", "", 0, false
