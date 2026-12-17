@@ -40,6 +40,8 @@ func main() {
 		os.Exit(1)
 	}
 	roles.Worker = "pool"
+	roles.AttemptTimeout = 25 * time.Second
+	roles.Logf = func(format string, args ...any) { fmt.Printf("[attempt] "+format+"\n", args...) }
 
 	var database *db.DB
 	if dsn := os.Getenv("ARTEX_PROOF_DSN"); dsn != "" {

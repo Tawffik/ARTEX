@@ -2,28 +2,103 @@
   "_comment": "Pool order and role split. Changeable without a rebuild: point ARTEX_POOL_ROLES at another file. Keys are named by the environment variable that holds them, never by value.",
   "pools": {
     "deepseek": [
-      {"provider": "dahl", "base_url": "https://inference.dahl.global/v1", "model": "deepseek-ai/DeepSeek-V4-Flash-0731", "key_env": "ARTEX_KEY_DAHL_1"},
-      {"provider": "bazaarlink", "base_url": "https://bazaarlink.ai/api/v1", "model": "deepseek/deepseek-flash-free", "key_env": "ARTEX_KEY_BAZARLINK_1"}
+      {
+        "provider": "dahl",
+        "base_url": "https://inference.dahl.global/v1",
+        "model": "deepseek-ai/DeepSeek-V4-Flash-0731",
+        "key_env": "ARTEX_KEY_DAHL_1"
+      },
+      {
+        "provider": "bazaarlink",
+        "base_url": "https://bazaarlink.ai/api/v1",
+        "model": "deepseek/deepseek-flash-free",
+        "key_env": "ARTEX_KEY_BAZARLINK_1"
+      }
     ],
     "glm": [
-      {"provider": "nvidia", "base_url": "https://integrate.api.nvidia.com/v1", "model": "z-ai/glm-5.3-flash", "key_env": "ARTEX_KEY_NVIDIA_1"},
-      {"provider": "aethercomputee", "base_url": "https://api.aethercomputee.com/v1", "model": "glm-5.3-flash", "key_env": "ARTEX_KEY_AETHERCOMPUTEE_1"},
-      {"provider": "pollinations", "base_url": "https://gen.pollinations.ai/v1", "model": "z-ai/glm-5.3-flash", "key_env": "ARTEX_KEY_POLLINATIONS_1"},
-      {"provider": "beatapi", "base_url": "https://api.beatapi.io/v1", "model": "glm-5.3-flash-free", "key_env": "ARTEX_KEY_BEATAPI_1"},
-      {"provider": "crowllm", "base_url": "https://crowllm.com/v1", "model": "glm-5.3-flash:free", "key_env": "ARTEX_KEY_CROWLLM_1"},
-      {"provider": "groq", "base_url": "https://api.groq.com/openai/v1", "model": "openai/gpt-oss-120b", "key_env": "ARTEX_KEY_GROQ_1"},
-      {"provider": "openrouter", "base_url": "https://openrouter.ai/api/v1", "model": "nvidia/nemotron-3-ultra-550b-a55b:free", "key_env": "ARTEX_KEY_OPENROUTER_1"}
+      {
+        "provider": "nvidia",
+        "base_url": "https://integrate.api.nvidia.com/v1",
+        "model": "z-ai/glm-5.3-flash",
+        "key_env": "ARTEX_KEY_NVIDIA_1"
+      },
+      {
+        "provider": "aethercomputee",
+        "base_url": "https://api.aethercomputee.com/v1",
+        "model": "glm-5.3-flash",
+        "key_env": "ARTEX_KEY_AETHERCOMPUTEE_1"
+      },
+      {
+        "provider": "pollinations",
+        "base_url": "https://gen.pollinations.ai/v1",
+        "model": "z-ai/glm-5.3-flash",
+        "key_env": "ARTEX_KEY_POLLINATIONS_1"
+      },
+      {
+        "provider": "beatapi",
+        "base_url": "https://api.beatapi.io/v1",
+        "model": "glm-5.3-flash-free",
+        "key_env": "ARTEX_KEY_BEATAPI_1",
+        "single_call_only": true
+      },
+      {
+        "provider": "crowllm",
+        "base_url": "https://crowllm.com/v1",
+        "model": "glm-5.3-flash:free",
+        "key_env": "ARTEX_KEY_CROWLLM_1"
+      },
+      {
+        "provider": "groq",
+        "base_url": "https://api.groq.com/openai/v1",
+        "model": "openai/gpt-oss-120b",
+        "key_env": "ARTEX_KEY_GROQ_1"
+      },
+      {
+        "provider": "openrouter",
+        "base_url": "https://openrouter.ai/api/v1",
+        "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "key_env": "ARTEX_KEY_OPENROUTER_1"
+      }
     ]
   },
   "roles": {
-    "planner": {"family": "deepseek", "fallback": "glm", "why": "goal decomposition and next-intent decisions hold the longest chain"},
-    "goal_decomposition": {"family": "deepseek", "fallback": "glm"},
-    "vulnerability_chain": {"family": "deepseek", "fallback": "glm"},
-    "code_analysis": {"family": "deepseek", "fallback": "glm"},
-    "response_parsing": {"family": "glm", "fallback": "deepseek", "why": "volume and speed: parsing bodies, endpoints and parameters"},
-    "endpoint_extraction": {"family": "glm", "fallback": "deepseek"},
-    "page_classification": {"family": "glm", "fallback": "deepseek"},
-    "fact_formatting": {"family": "glm", "fallback": "deepseek"},
-    "summarise_output": {"family": "glm", "fallback": "deepseek"}
+    "planner": {
+      "family": "deepseek",
+      "fallback": "glm",
+      "why": "goal decomposition and next-intent decisions hold the longest chain"
+    },
+    "goal_decomposition": {
+      "family": "deepseek",
+      "fallback": "glm"
+    },
+    "vulnerability_chain": {
+      "family": "deepseek",
+      "fallback": "glm"
+    },
+    "code_analysis": {
+      "family": "deepseek",
+      "fallback": "glm"
+    },
+    "response_parsing": {
+      "family": "glm",
+      "fallback": "deepseek",
+      "why": "volume and speed: parsing bodies, endpoints and parameters"
+    },
+    "endpoint_extraction": {
+      "family": "glm",
+      "fallback": "deepseek"
+    },
+    "page_classification": {
+      "family": "glm",
+      "fallback": "deepseek"
+    },
+    "fact_formatting": {
+      "family": "glm",
+      "fallback": "deepseek"
+    },
+    "summarise_output": {
+      "family": "glm",
+      "fallback": "deepseek"
+    }
   }
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 )
 
 // ProviderRef is one entry in a pool order: which provider, where, which pinned
@@ -17,6 +18,11 @@ type ProviderRef struct {
 	BaseURL  string `json:"base_url"`
 	Model    string `json:"model"`
 	KeyEnv   string `json:"key_env"`
+
+	// SingleCallOnly keeps a provider out of role chains: a 1 rpm provider in a
+	// fallback chain is the thing that always times out. It stays available for
+	// one-off calls, just never as a hop a role depends on.
+	SingleCallOnly bool `json:"single_call_only,omitempty"`
 }
 
 // RoleSpec says which model family a role belongs to and which family takes over
@@ -31,9 +37,15 @@ type RoleSpec struct {
 type Roles struct {
 	Pools  map[string][]ProviderRef `json:"pools"`
 	Roles  map[string]RoleSpec      `json:"roles"`
-	Usage  UsageWriter
+	Usage  UsageWriter              `json:"-"`
 	TaskID string
 	Worker string
+
+	// AttemptTimeout bounds one attempt so a slow provider cannot eat the whole
+	// budget for the chain. Default 25s.
+	AttemptTimeout time.Duration `json:"-"`
+	// Logf receives one line per attempt: provider, model, status, error excerpt.
+	Logf func(format string, args ...any) `json:"-"`
 }
 
 // LoadRoles reads the routing table. ARTEX_POOL_ROLES overrides the path so the
@@ -77,10 +89,19 @@ func (r *Roles) CallRole(ctx context.Context, role, prompt string) (DirectResult
 	}
 
 	var lastErr error
+	timeout := r.AttemptTimeout
+	if timeout == 0 {
+		timeout = 25 * time.Second
+	}
 	for _, f := range families {
 		for _, ref := range r.Pools[f.family] {
+			if ref.SingleCallOnly {
+				r.logf("skip %s (%s): single-call-only provider, not part of a role chain", ref.Provider, ref.Model)
+				continue
+			}
 			key := os.Getenv(ref.KeyEnv)
 			if key == "" {
+				r.logf("skip %s (%s): %s is not set", ref.Provider, ref.Model, ref.KeyEnv)
 				continue
 			}
 			d := &Direct{
@@ -92,11 +113,15 @@ func (r *Roles) CallRole(ctx context.Context, role, prompt string) (DirectResult
 				TaskID:   r.TaskID,
 				Worker:   r.Worker,
 			}
-			res, err := d.Complete(ctx, prompt)
+			actx, cancel := context.WithTimeout(ctx, timeout)
+			res, err := d.Complete(actx, prompt)
+			cancel()
 			if err == nil {
 				res.Role, res.Fallback = role, f.fallback
+				r.logf("served role %q by %s (%s) in %dms%s", role, ref.Provider, ref.Model, res.LatencyMs, fallbackNote(f.fallback))
 				return res, nil
 			}
+			r.logf("failed %s (%s) for role %q: http=%d %s%s", ref.Provider, ref.Model, role, res.StatusCode, excerpt(err.Error()), fallbackNote(f.fallback))
 			lastErr = err
 		}
 	}
@@ -104,6 +129,26 @@ func (r *Roles) CallRole(ctx context.Context, role, prompt string) (DirectResult
 		return DirectResult{Status: "error"}, fmt.Errorf("role %q: no key configured for family %q or %q", role, spec.Family, spec.Fallback)
 	}
 	return DirectResult{Status: "error"}, fmt.Errorf("role %q: every key in %q and %q failed: %w", role, spec.Family, spec.Fallback, lastErr)
+}
+
+func (r *Roles) logf(format string, args ...any) {
+	if r.Logf != nil {
+		r.Logf(format, args...)
+	}
+}
+
+func fallbackNote(f bool) string {
+	if f {
+		return " [fallback family]"
+	}
+	return ""
+}
+
+func excerpt(s string) string {
+	if len(s) > 160 {
+		return s[:160] + "..."
+	}
+	return s
 }
 
 // roleWriter stamps the role and fallback flag onto each metering row.
