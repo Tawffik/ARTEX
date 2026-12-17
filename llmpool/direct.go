@@ -9,13 +9,27 @@ import (
 	"net/http"
 	"strings"
 	"time"
-
-	"github.com/Autumn-27/artex/db"
 )
 
-// UsageWriter is the metering sink. db.DB satisfies it; a test passes a fake.
+// UsageRow is one provenance row as the pool hands it to whoever owns the
+// metering table. It is deliberately a plain struct: the pool writes rows but
+// does not know or care where they land, so it needs no database to exist. The
+// adapter that turns this into a db.LLMUsage insert lives with the caller that
+// has a database (llmpool/dbwriter).
+type UsageRow struct {
+	TaskID       string
+	Worker       string
+	Provider     string
+	Model        string
+	LatencyMs    int
+	InputTokens  int
+	OutputTokens int
+	Status       string // ok | error
+}
+
+// UsageWriter is the metering sink: anything that can record a row.
 type UsageWriter interface {
-	InsertLLMUsage(*db.LLMUsage) error
+	RecordUsage(UsageRow) error
 }
 
 // Direct is one call to a provider's own endpoint with a pinned model id — the
@@ -148,18 +162,18 @@ func (d *Direct) record(res *DirectResult) {
 	if d.Usage == nil {
 		return
 	}
-	row := &db.LLMUsage{
+	row := UsageRow{
 		TaskID:       d.TaskID,
 		Worker:       d.Worker,
-		Model:        d.Model,
 		Provider:     d.Provider,
+		Model:        d.Model,
 		LatencyMs:    res.LatencyMs,
 		InputTokens:  res.InputTokens,
 		OutputTokens: res.OutputTokens,
 		Status:       res.Status,
 	}
 	// A lost metering row must never break the call it meters.
-	_ = d.Usage.InsertLLMUsage(row)
+	_ = d.Usage.RecordUsage(row)
 }
 
 func snippet(b []byte) string {

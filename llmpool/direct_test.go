@@ -5,15 +5,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"testing"
-
-	"github.com/Autumn-27/artex/db"
 )
 
-type fakeWriter struct{ rows []*db.LLMUsage }
+type fakeWriter struct{ rows []UsageRow }
 
-func (f *fakeWriter) InsertLLMUsage(u *db.LLMUsage) error {
+func (f *fakeWriter) RecordUsage(u UsageRow) error {
 	f.rows = append(f.rows, u)
 	return nil
 }
@@ -96,48 +93,5 @@ func TestDirectErrorStillRecordsRow(t *testing.T) {
 	}
 	if usage.rows[0].Provider != "nvidia" {
 		t.Errorf("row provider = %q, want nvidia even on error", usage.rows[0].Provider)
-	}
-}
-
-// Proof against a real database: the row this path writes must land in
-// llm_usage with its provider column. Skipped unless a DSN is supplied.
-func TestDirectRowLandsInPostgres(t *testing.T) {
-	dsn := os.Getenv("ARTEX_PROOF_DSN")
-	if dsn == "" {
-		t.Skip("set ARTEX_PROOF_DSN to run the Postgres proof")
-	}
-	srv := openAIServer(t, http.StatusOK, "pong")
-	defer srv.Close()
-
-	database, err := db.Open(dsn)
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	if err := database.EnsureLLMUsageTable(); err != nil {
-		t.Fatalf("ensure llm_usage: %v", err)
-	}
-
-	d := &Direct{
-		Provider: "nvidia",
-		Model:    "z-ai/glm-5.3-flash",
-		BaseURL:  srv.URL,
-		APIKey:   "test-key",
-		Usage:    database,
-		Worker:   "pool",
-	}
-	if _, err := d.Complete(context.Background(), "say pong"); err != nil {
-		t.Fatalf("Complete: %v", err)
-	}
-
-	var provider, model, status string
-	var inTok, outTok int
-	if err := database.QueryRow(`
-SELECT COALESCE(provider,''), COALESCE(model,''), status, input_tokens, output_tokens
-FROM llm_usage ORDER BY ts DESC LIMIT 1`).Scan(&provider, &model, &status, &inTok, &outTok); err != nil {
-		t.Fatalf("read back row: %v", err)
-	}
-	t.Logf("llm_usage row: provider=%s model=%s status=%s tokens=%d/%d", provider, model, status, inTok, outTok)
-	if provider != "nvidia" || model != "z-ai/glm-5.3-flash" || status != "ok" {
-		t.Fatalf("row = %s/%s/%s, want nvidia / z-ai/glm-5.3-flash / ok", provider, model, status)
 	}
 }

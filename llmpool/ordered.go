@@ -26,9 +26,20 @@ type Key struct {
 	Model     string // the pinned id this key serves on this provider
 	BaseURL   string
 	APIKey    string
-	Headroom  int64 // tokens left today, from the provider's own quota
-	LatencyMs int   // last observed latency, for ordering
-	QuotaDay  int64 // the provider's published daily ceiling, 0 when unknown
+	Headroom  int64   // tokens left today, from the provider's own quota
+	LatencyMs int     // last observed latency, for ordering
+	QuotaDay  int64   // the provider's published daily ceiling, 0 when unknown
+	Strength  int     // how well this provider serves this model, 0-5: model quality first
+	FailRate  float64 // observed failures per attempt, 0-1: throttling and errors second
+
+	// Before runs before the first call to this key, once per call attempt. It
+	// exists for providers whose quota is not live until something is done
+	// first - AetherComputee's 5M tokens/day return 429 insufficient_quota
+	// until the daily claim is made on the dashboard, and it resets at midnight
+	// IST. Without this the pool would silently demote the largest quota it has.
+	// An error from Before skips the key and cools it briefly; nothing is metered
+	// because no completion was attempted.
+	Before func(ctx context.Context) error
 
 	State   KeyState
 	ResetAt time.Time // when a cooling key becomes eligible again
@@ -82,7 +93,16 @@ func (o *Ordered) sort(model string) {
 	}
 }
 
+// less ranks by what decides the next call, in the order that matters: how well
+// the provider serves this model, then how often it fails or throttles, then the
+// quota it can actually draw, then speed. Quota alone is not the ranking.
 func less(a, b *Key) bool {
+	if a.Strength != b.Strength {
+		return a.Strength > b.Strength
+	}
+	if a.FailRate != b.FailRate {
+		return a.FailRate < b.FailRate
+	}
 	if a.Headroom != b.Headroom {
 		return a.Headroom > b.Headroom
 	}
@@ -106,6 +126,15 @@ func (o *Ordered) Call(ctx context.Context, model, prompt string) (DirectResult,
 	for _, k := range o.byModel[model] {
 		if !k.eligible(now) {
 			continue
+		}
+		if k.Before != nil {
+			if err := k.Before(ctx); err != nil {
+				k.State = KeyCooling
+				k.ResetAt = now.Add(60 * time.Second)
+				k.LastErr = "pre-call hook: " + err.Error()
+				lastErr = err
+				continue
+			}
 		}
 		d := &Direct{
 			Provider: k.Provider,

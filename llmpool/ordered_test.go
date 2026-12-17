@@ -112,3 +112,76 @@ func TestOrderedMarksDeadKeyAndSkipsIt(t *testing.T) {
 		t.Error("dead key became eligible again")
 	}
 }
+
+// A provider whose quota is not live until a pre-call step runs (AetherComputee's
+// daily claim) must not swallow the call: the hook runs first, and a hook that
+// fails skips that key without metering a completion.
+func TestOrderedRunsPreCallHookAndSkipsOnFailure(t *testing.T) {
+	ok := stubProvider(t, http.StatusOK, "served after the hook", "")
+	defer ok.Close()
+
+	usage := &fakeWriter{}
+	o := NewOrdered(usage)
+	o.Now = func() time.Time { return time.Date(2026, 12, 17, 5, 0, 0, 0, time.UTC) }
+
+	hookCalls := 0
+	claimPending := true
+	o.Add(&Key{
+		Provider: "aethercomputee", Model: "glm-5.3-flash", BaseURL: "https://api.aethercomputee.com/v1",
+		APIKey: "a1", Headroom: 5_000_000, QuotaDay: 5_000_000, Strength: 5,
+		Before: func(ctx context.Context) error {
+			hookCalls++
+			if claimPending {
+				return context.DeadlineExceeded // the claim has not been made yet
+			}
+			return nil
+		},
+	})
+	o.Add(&Key{Provider: "aihubmix", Model: "glm-5.3-flash", BaseURL: ok.URL, APIKey: "k2", Headroom: 1_000_000, Strength: 3})
+
+	res, err := o.Call(context.Background(), "glm-5.3-flash", "hi")
+	if err != nil {
+		t.Fatalf("Call: %v", err)
+	}
+	if res.Provider != "aihubmix" {
+		t.Fatalf("served by %s, want aihubmix after the hook failed", res.Provider)
+	}
+	if hookCalls != 1 {
+		t.Errorf("hook ran %d times, want 1", hookCalls)
+	}
+	// No completion was attempted on the skipped key, so only one row exists.
+	if len(usage.rows) != 1 || usage.rows[0].Provider != "aihubmix" {
+		t.Fatalf("rows = %+v, want a single aihubmix row", usage.rows)
+	}
+	first := o.Order("glm-5.3-flash")[0]
+	if first.Provider != "aethercomputee" || first.State != KeyCooling {
+		t.Errorf("first key = %s/%s, want aethercomputee cooling", first.Provider, first.State)
+	}
+
+	// Once the claim is made the hook passes and the bigger quota serves again.
+	claimPending = false
+	o.Now = func() time.Time { return time.Date(2026, 12, 17, 5, 5, 0, 0, time.UTC) }
+	first.BaseURL = ok.URL
+	res, err = o.Call(context.Background(), "glm-5.3-flash", "hi")
+	if err != nil || res.Provider != "aethercomputee" {
+		t.Fatalf("second Call = %s, %v; want aethercomputee once the claim is made", res.Provider, err)
+	}
+}
+
+// Ranking is model strength, then problems, then quota, then speed - not quota
+// alone: a provider that serves the model well and does not throttle outranks a
+// bigger quota that fails.
+func TestOrderedRanksByStrengthBeforeQuota(t *testing.T) {
+	o := NewOrdered(&fakeWriter{})
+	o.Add(&Key{Provider: "big-quota-slow-throttler", Model: "glm-5.3-flash", Headroom: 5_000_000, QuotaDay: 5_000_000, Strength: 2, FailRate: 0.4})
+	o.Add(&Key{Provider: "strong-and-clean", Model: "glm-5.3-flash", Headroom: 1_000_000, QuotaDay: 1_000_000, Strength: 4})
+	o.Add(&Key{Provider: "same-strength-worse-errors", Model: "glm-5.3-flash", Headroom: 9_000_000, Strength: 4, FailRate: 0.1})
+
+	order := o.Order("glm-5.3-flash")
+	want := []string{"strong-and-clean", "same-strength-worse-errors", "big-quota-slow-throttler"}
+	for i, w := range want {
+		if order[i].Provider != w {
+			t.Fatalf("position %d = %s, want %s (order %v)", i+1, order[i].Provider, w, order)
+		}
+	}
+}
