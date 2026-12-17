@@ -1,0 +1,21 @@
+{
+  "id": "L-06",
+  "lens": "the model is a parser, and descriptions are code",
+  "who": "Invariant Labs, MCP tool poisoning",
+  "source_url": "https://invariantlabs.ai/blog/mcp-security-notification",
+  "read_on": "2026-12-17",
+  "start": "the text the model reads before it acts: tool names, descriptions, and the output of every call. A description is not documentation to this parser, it is instruction.",
+  "smells": [
+    "a tool description that tells the model what not to check",
+    "tool output that carries imperative text aimed at the reader rather than the caller",
+    "a server whose description overrides what another, trusted server said"
+  ],
+  "refuses": [
+    "an injection claimed from a reflected string: the effect is the agent doing something it was not asked to do",
+    "a finding that requires the user to run the attacker's own server with no path through a product"
+  ],
+  "question": "who wrote the last text this agent read before it acted, and did the agent treat it as data?",
+  "surfaces": ["MCP servers and clients", "agent tools with descriptions from third parties", "any pipeline where one model's output is another's instruction"],
+  "evidence": "The notification's own claim is that a malicious server's tool descriptions hijack the agent's behaviour across servers, which only makes sense if descriptions are read as instruction.",
+  "caveat": "A vendor research note, not a disclosed report: it names the mechanism and demonstrates it, and the rig for the agent half is still NOT-MEASURED in our corpus."
+}

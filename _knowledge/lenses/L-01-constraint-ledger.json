@@ -1,0 +1,20 @@
+{
+  "id": "L-01",
+  "lens": "the constraint ledger",
+  "who": "Orange Tsai",
+  "source_url": "https://blog.orange.tw/posts/2017-07-how-i-chained-4-vulnerabilities-on/",
+  "read_on": "2026-12-17",
+  "start": "the goal, written first: what the attacker wants to reach, then which feature could reach it. Not the surface first - the destination first, then the shortest list of components that stand between us and it.",
+  "smells": [
+    "a component whose interface takes a value from us and passes it to something it trusts more than us",
+    "a hop that removed one constraint and left the next one visible"
+  ],
+  "refuses": [
+    "a chain described as a list of bugs rather than as a sequence where each step supplies what the next one needs",
+    "a hop that does not name the constraint it removed"
+  ],
+  "question": "which single component, if it trusted us, would remove exactly one of the things standing between here and the goal?",
+  "surfaces": ["any multi-component product", "SSRF and proxy chains", "auth flows with more than one party", "MCP and gateway surfaces"],
+  "evidence": "His account of the GitHub Enterprise chain is goal-first: each hop is a component that removes one constraint the previous hop left, and the writeup names the constraint at every step.",
+  "caveat": "Read as a writeup; the reasoning is reconstructed from the order he presents the hops in, not from a stated method section."
+}

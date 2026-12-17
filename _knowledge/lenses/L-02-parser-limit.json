@@ -1,0 +1,21 @@
+{
+  "id": "L-02",
+  "lens": "the parser's limit is the security decision's blind spot",
+  "who": "david96, Cloudflare header overflow report",
+  "source_url": "https://hackerone.com/reports/3027461",
+  "read_on": "2026-12-17",
+  "start": "find the number where the parser stops reading, then ask which security decision is made from the data it stopped reading. Here: openresty parses 100 headers, the cache key and WAF rules read headers, so the question is what happens at 95.",
+  "smells": [
+    "a fixed buffer, count or length in a component that makes a security decision downstream",
+    "a header or field that is in the cache key at 10 headers and out of it at 100",
+    "a documented field like http.request.headers.truncated that exists because truncation happens"
+  ],
+  "refuses": [
+    "a bypass demonstrated without the same request below the limit as a control",
+    "a claim that the WAF was bypassed when the request never reached the rule it was supposed to hit"
+  ],
+  "question": "what is the exact count at which this component stops looking, and what does it decide after that point?",
+  "surfaces": ["CDN and edge proxies", "WAF-fronted products", "any parser with a documented or discoverable limit"],
+  "evidence": "The report states the mechanism as a number - 94 headers - and then shows that cache key evaluation, custom keys and cache rules all stop at that count, with a keyed header appended after the overflow.",
+  "caveat": "The count and the behaviour are the vendor's and the researcher's summaries; the raw request is printed as a fragment."
+}

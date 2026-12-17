@@ -1,0 +1,21 @@
+{
+  "id": "L-05",
+  "lens": "find the origin the page trusts, then make that origin speak",
+  "who": "fransrosen, HackerOne #207042 (Marketo forms, postMessage frame-jumping, jQuery-JSONP)",
+  "source_url": "https://hackerone.com/reports/207042",
+  "read_on": "2026-12-17",
+  "start": "the cross-origin iframe and what the parent will accept from it. The page trusts a third party's origin; the question is what that third party can be made to say.",
+  "smells": [
+    "a postMessage handler that checks origin by prefix, indexOf or not at all",
+    "an origin check that is correct but whose trusted origin is itself an XSS",
+    "a JSONP endpoint still live next to a modern CORS setup"
+  ],
+  "refuses": [
+    "a missing origin check reported as a finding with no effect recorded",
+    "a payload that renders in the frame that sent it"
+  ],
+  "question": "what does this page believe it may receive, and from whom, and can I make that sender say it?",
+  "surfaces": ["pages that embed third-party widgets", "SPAs with postMessage", "legacy JSONP endpoints", "WebSocket handshakes without an Origin check"],
+  "evidence": "The writeup starts from the Marketo form's cross-origin iframe and works outward to the parent's trust, with the auto-trigger on the #contact fragment as the thing that made it reachable without interaction.",
+  "caveat": "The report body is partly stripped on the platform; the reasoning is read from the sections that render."
+}

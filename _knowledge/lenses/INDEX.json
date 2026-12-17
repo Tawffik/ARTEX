@@ -1,0 +1,86 @@
+{
+  "schema": "bounty-targets.lenses.v1",
+  "generated": "2026-12-17",
+  "what": "One file per lens: how one expert decides what to look at, what makes them suspicious, what they refuse to believe, and the question they ask that others do not. Load a lens when the surface matches its `surfaces` list; a lens is a way of generating a hypothesis, not a technique.",
+  "lenses": [
+    {
+      "id": "L-01",
+      "file": "_knowledge/lenses/L-01-constraint-ledger.json",
+      "lens": "the constraint ledger",
+      "who": "Orange Tsai",
+      "surfaces": [
+        "any multi-component product",
+        "SSRF and proxy chains",
+        "auth flows with more than one party",
+        "MCP and gateway surfaces"
+      ]
+    },
+    {
+      "id": "L-02",
+      "file": "_knowledge/lenses/L-02-parser-limit.json",
+      "lens": "the parser's limit is the security decision's blind spot",
+      "who": "david96, Cloudflare header overflow report",
+      "surfaces": [
+        "CDN and edge proxies",
+        "WAF-fronted products",
+        "any parser with a documented or discoverable limit"
+      ]
+    },
+    {
+      "id": "L-03",
+      "file": "_knowledge/lenses/L-03-annotation-removes-the-check.json",
+      "lens": "read the code for the annotation that removes a check",
+      "who": "cyberjoker, Nextcloud Out-of-Office BOLA",
+      "surfaces": [
+        "self-hosted products with source available",
+        "PHP and Java applications with route annotations",
+        "OCS, REST and DAV APIs"
+      ]
+    },
+    {
+      "id": "L-04",
+      "file": "_knowledge/lenses/L-04-guard-matches-by-shape.json",
+      "lens": "a guard that matches by shape has more inputs than it thinks",
+      "who": "rdimitrov, ToolHive /sse authorization skip",
+      "surfaces": [
+        "gateways and proxies in front of APIs",
+        "MCP servers and JSON-RPC transports",
+        "any middleware with path-based exemptions"
+      ]
+    },
+    {
+      "id": "L-05",
+      "file": "_knowledge/lenses/L-05-trusted-origin-says-it.json",
+      "lens": "find the origin the page trusts, then make that origin speak",
+      "who": "fransrosen, HackerOne #207042 (Marketo forms, postMessage frame-jumping, jQuery-JSONP)",
+      "surfaces": [
+        "pages that embed third-party widgets",
+        "SPAs with postMessage",
+        "legacy JSONP endpoints",
+        "WebSocket handshakes without an Origin check"
+      ]
+    },
+    {
+      "id": "L-06",
+      "file": "_knowledge/lenses/L-06-the-model-is-the-parser.json",
+      "lens": "the model is a parser, and descriptions are code",
+      "who": "Invariant Labs, MCP tool poisoning",
+      "surfaces": [
+        "MCP servers and clients",
+        "agent tools with descriptions from third parties",
+        "any pipeline where one model's output is another's instruction"
+      ]
+    },
+    {
+      "id": "L-07",
+      "file": "_knowledge/lenses/L-07-advisory-to-sink.json",
+      "lens": "find the advisory, then find the sink in the package",
+      "who": "parzelsec, advisory-to-exploit on WooCommerce plugins",
+      "surfaces": [
+        "WordPress and WooCommerce plugins",
+        "self-hosted products with public advisories",
+        "any package whose source can be downloaded"
+      ]
+    }
+  ]
+}

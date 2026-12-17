@@ -1,0 +1,21 @@
+{
+  "id": "L-07",
+  "lens": "find the advisory, then find the sink in the package",
+  "who": "parzelsec, advisory-to-exploit on WooCommerce plugins",
+  "source_url": "https://parzelsec.de/posts/security-advisory-to-exploit",
+  "read_on": "2026-12-17",
+  "start": "someone else's advisory, read for the request it already prints, then the package itself for the function the advisory names - `grep -rn \"unserialize(\"` in the downloaded plugin.",
+  "smells": [
+    "a plugin action registered in admin-ajax.php with no capability check in the handler",
+    "an advisory that names the function but not the argument that reaches it",
+    "a shortcode or action parameter that is passed to a file or an unserialise call"
+  ],
+  "refuses": [
+    "an exploit written from the advisory alone when the advisory's PoC is truncated",
+    "a payload list applied to a version that the advisory did not name"
+  ],
+  "question": "which function does the advisory name, where is it called, and what reaches it from the outside?",
+  "surfaces": ["WordPress and WooCommerce plugins", "self-hosted products with public advisories", "any package whose source can be downloaded"],
+  "evidence": "The writeup's own order is: search for a published PoC first, take the request from the advisory, then grep the package for the sink before writing anything.",
+  "caveat": "A practitioner writeup, not a disclosed report; the requests it prints come from the advisories it cites."
+}

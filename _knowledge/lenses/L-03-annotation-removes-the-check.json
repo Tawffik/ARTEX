@@ -1,0 +1,21 @@
+{
+  "id": "L-03",
+  "lens": "read the code for the annotation that removes a check",
+  "who": "cyberjoker, Nextcloud Out-of-Office BOLA",
+  "source_url": "https://hackerone.com/reports/3382343",
+  "read_on": "2026-12-17",
+  "start": "the route's own annotation. The endpoints are marked #[NoAdminRequired], which says any logged-in user may enter; the next question is whether the controller compares the user in the path with the user in the token.",
+  "smells": [
+    "an annotation or decorator that widens who may call a handler",
+    "a handler that takes an identifier from the path and never reads the caller's identity",
+    "a second route with the same identifier, added later, that nobody re-checked"
+  ],
+  "refuses": [
+    "an authorization finding shown with one account",
+    "a fix that patches one route and not its sibling"
+  ],
+  "question": "which annotation made this reachable, and does the handler ever compare the caller with the object?",
+  "surfaces": ["self-hosted products with source available", "PHP and Java applications with route annotations", "OCS, REST and DAV APIs"],
+  "evidence": "The report names the annotation, names the controller that does not verify ownership, then reproduces with two accounts and prints the expected 403 against the actual 200.",
+  "caveat": "None: the reasoning is stated in the report's own summary."
+}

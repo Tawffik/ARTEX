@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""zt_pattern_ledger.py - what the rounds taught, and whether it is still moving.
+
+Reads the round record the engine already writes and produces one ledger:
+
+    _shared/plans/<row>.json      the hypothesis, its class, its primitive, and (once the
+                                  engine writes it) the lens the hypothesis came from
+    _shared/verdicts/<row>.json   the outcome: STANDS, FALSIFIED, or absent
+
+A pattern is the lens plus the primitive. Counts are per pattern:
+seen, confirmed (outcome STANDS), falsified (FALSIFIED or RULED_OUT), untested
+(no verdict, or a verdict that did not reach a terminal state).
+
+Two outputs, one file each:
+    _knowledge/PATTERN-LEDGER.md    the table a person reads
+    _knowledge/PATTERN-LEDGER.json  the same data plus the previous counts, so the next
+                                    run can say whether anything moved
+
+"If it stops moving, that is the finding": the run prints MOVING or STALLED against the
+counts stored by the previous run, and a pattern whose hypotheses are generated and never
+tested is printed as MISSING-RIG, because that is what an untested hypothesis means.
+
+Usage: python3 scripts/zt_pattern_ledger.py [--root .] [--quiet]
+Exit: 0 written; 1 nothing to write; 2 the record could not be read.
+"""
+from __future__ import annotations
+import argparse, json, os, re, sys
+
+PATTERN_KEYS = ("primitive", "class", "pattern")
+
+
+def load(path):
+    with open(path) as f:
+        return json.load(f)
+
+
+def slug(text):
+    return re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")[:60]
+
+
+def collect(root):
+    plans_dir = os.path.join(root, "_shared", "plans")
+    verdicts_dir = os.path.join(root, "_shared", "verdicts")
+    if not os.path.isdir(plans_dir):
+        return None
+    verdicts = {}
+    if os.path.isdir(verdicts_dir):
+        for name in os.listdir(verdicts_dir):
+            if not name.endswith(".json"):
+                continue
+            try:
+                v = load(os.path.join(verdicts_dir, name))
+            except Exception:
+                continue
+            verdicts[v.get("row") or name[:-5]] = v
+    rows = []
+    planned = set()
+    for name in sorted(os.listdir(plans_dir)):
+        if not name.endswith(".json"):
+            continue
+        try:
+            p = load(os.path.join(plans_dir, name))
+        except Exception:
+            continue
+        spec = p.get("spec") or {}
+        row = p.get("id") or name[:-5]
+        lens = spec.get("lens") or ""
+        primitive = spec.get("primitive") or spec.get("class") or ""
+        pattern = ""
+        for k in PATTERN_KEYS:
+            if spec.get(k):
+                pattern = spec[k] if k in ("primitive", "pattern") else slug(spec[k])
+                break
+        v = verdicts.get(row) or {}
+        outcome = (v.get("outcome") or "").upper()
+        if outcome == "STANDS":
+            state = "confirmed"
+        elif outcome in ("FALSIFIED", "RULED-OUT", "RULED_OUT"):
+            state = "falsified"
+        else:
+            state = "untested"
+        planned.add(row)
+        rows.append({"row": row, "lens": lens, "pattern": pattern,
+                     "primitive": primitive, "state": state,
+                     "outcome": outcome or "NONE",
+                     "asset": spec.get("asset") or "",
+                     "programme": spec.get("programme") or ""})
+    orphans = sorted(r for r in verdicts if r not in planned)
+    return rows, orphans, verdicts
+
+
+def built_index(root):
+    """What exists in the corpus that names each primitive, so 'what was built' is a fact."""
+    index = {}
+    for sub, pat in (("_knowledge/skills", r"SK-\d+"), ("_knowledge/lenses", r"L-\d+")):
+        d = os.path.join(root, sub)
+        if not os.path.isdir(d):
+            continue
+        for name in os.listdir(d):
+            if not name.endswith((".md", ".json")):
+                continue
+            try:
+                text = open(os.path.join(d, name), errors="replace").read().lower()
+            except Exception:
+                continue
+            index[name] = text
+    return index
+
+
+def what_was_built(index, primitive):
+    if not primitive:
+        return []
+    needle = primitive.lower()
+    return sorted(n for n, t in index.items() if needle in t)
+
+
+def aggregate(rows, index):
+    agg = {}
+    for r in rows:
+        key = (r["lens"] or "(no lens recorded)", r["pattern"] or "(no pattern)")
+        a = agg.setdefault(key, {"seen": 0, "confirmed": 0, "falsified": 0,
+                                 "untested": 0, "rows": [], "primitive": r["primitive"]})
+        a["seen"] += 1
+        a[r["state"]] += 1
+        a["rows"].append(r["row"])
+    for key, a in agg.items():
+        a["built"] = what_was_built(index, a["primitive"])
+        a["missing_rig"] = a["untested"] > 0 and a["confirmed"] == 0 and a["falsified"] == 0
+    return agg
+
+
+def render(agg, previous, orphans, verdicts):
+    lines = ["# Pattern ledger", "",
+             "Generated by `scripts/zt_pattern_ledger.py` from `_shared/plans/` and `_shared/verdicts/`. "
+             "A pattern is the lens the hypothesis came from plus its primitive. Do not edit by hand; rerun the script.", "",
+             "How to read it:", "",
+             "- A pattern confirmed again and again becomes a skill, rig first: no entry without a rig that fires on a weakened build.",
+             "- A pattern falsified again and again becomes a correction on the lens that produced it, not on the technique.",
+             "- A hypothesis generated and never tested means the rig for it does not exist yet. Those rows carry MISSING-RIG.",
+             "- A ledger that stops moving is the finding. It means the rounds are not producing verdicts.", "",
+             "| lens | pattern | seen | confirmed | falsified | untested | built from it |",
+             "| --- | --- | --- | --- | --- | --- | --- |"]
+    total = {"seen": 0, "confirmed": 0, "falsified": 0, "untested": 0}
+    for (lens, pattern), a in sorted(agg.items()):
+        built = ", ".join(a["built"]) or "-"
+        if a["missing_rig"]:
+            built += " (MISSING-RIG: generated, never tested)"
+        lines.append("| %s | %s | %d | %d | %d | %d | %s |" %
+                     (lens, pattern, a["seen"], a["confirmed"], a["falsified"], a["untested"], built))
+        for k in total:
+            total[k] += a[k]
+    lines += ["", "**Totals:** %d hypotheses, %d confirmed, %d falsified, %d untested." %
+              (total["seen"], total["confirmed"], total["falsified"], total["untested"]), ""]
+    if previous:
+        moved = any(total[k] != previous.get(k, -1) for k in total)
+        lines.append("**Movement:** %s against the previous run (%s)." %
+                     ("MOVING" if moved else "STALLED",
+                      ", ".join("%s %s -> %s" % (k, previous.get(k, "?"), total[k]) for k in total)))
+        if not moved:
+            lines.append("A ledger that stops moving is the finding: it means no round has produced a "
+                         "verdict since the last harvest, and nothing new has been learned.")
+    else:
+        lines.append("**Movement:** first run, nothing to compare against.")
+    if orphans:
+        lines.append("")
+        lines.append("**Verdicts with no plan file** (the plan was moved or removed, so the lens it "
+                     "came from cannot be recovered): " +
+                     ", ".join("%s (%s)" % (o, (verdicts.get(o, {}).get("outcome") or "NONE")) for o in orphans) + ".")
+    if any(not k[0] or k[0] == "(no lens recorded)" for k in agg):
+        lines.append("")
+        lines.append("**No lens recorded on any hypothesis.** Until the round writes `spec.lens`, every "
+                     "pattern above is attributed to its primitive alone and the lens half of this ledger "
+                     "stays empty. That is a gap in the record, not a gap in the technique.")
+    lines.append("")
+    return "\n".join(lines), total
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--root", default=".")
+    ap.add_argument("--quiet", action="store_true")
+    a = ap.parse_args()
+    got = collect(a.root)
+    if got is None:
+        print("no _shared/plans in %s" % a.root, file=sys.stderr)
+        sys.exit(2)
+    rows, orphans, verdicts = got
+    index = built_index(a.root)
+    agg = aggregate(rows, index)
+    out_md = os.path.join(a.root, "_knowledge", "PATTERN-LEDGER.md")
+    out_js = os.path.join(a.root, "_knowledge", "PATTERN-LEDGER.json")
+    previous = {}
+    if os.path.exists(out_js):
+        try:
+            previous = load(out_js).get("totals") or {}
+        except Exception:
+            previous = {}
+    text, total = render(agg, previous, orphans, verdicts)
+    os.makedirs(os.path.dirname(out_md), exist_ok=True)
+    open(out_md, "w").write(text)
+    json.dump({"generated": __import__("datetime").date.today().isoformat(),
+               "totals": total,
+               "patterns": {"%s | %s" % k: v for k, v in agg.items()},
+               "rows": rows}, open(out_js, "w"), indent=1)
+    if not a.quiet:
+        print("patterns %d | %s" % (len(agg), ", ".join("%s %d" % (k, v) for k, v in total.items())))
+        print("wrote %s and %s" % (out_md, out_js))
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()

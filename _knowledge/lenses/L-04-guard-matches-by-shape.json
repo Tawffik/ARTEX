@@ -1,0 +1,21 @@
+{
+  "id": "L-04",
+  "lens": "a guard that matches by shape has more inputs than it thinks",
+  "who": "rdimitrov, ToolHive /sse authorization skip",
+  "source_url": "https://github.com/stacklok/toolhive/security/advisories/GHSA-h4mf-84xq-q2fc",
+  "read_on": "2026-12-17",
+  "start": "the guard itself. The comment says the SSE endpoint is exempt; the code says HasSuffix(\"/sse\"), and a suffix is a shape, not a path.",
+  "smells": [
+    "a comparison by prefix, suffix, contains or regex where the intent was equality",
+    "a comment that describes the intent more narrowly than the code implements it",
+    "an exemption written before the routes that now exist"
+  ],
+  "refuses": [
+    "a bypass claimed from reading alone: the advisory reproduces it end to end with a self-checking script",
+    "a denial read off a status code when the JSON-RPC envelope carries its own error"
+  ],
+  "question": "does this guard compare the value it means to compare, or only part of it?",
+  "surfaces": ["gateways and proxies in front of APIs", "MCP servers and JSON-RPC transports", "any middleware with path-based exemptions"],
+  "evidence": "The advisory prints the guard, the four lines it skips, the 403 on the canonical path and the 200 with the backend's own marker on the exempted one.",
+  "caveat": "None: the code and both requests are printed."
+}
