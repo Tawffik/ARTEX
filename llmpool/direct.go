@@ -46,7 +46,9 @@ type DirectResult struct {
 	InputTokens   int    `json:"input_tokens"`
 	OutputTokens  int    `json:"output_tokens"`
 	LatencyMs     int    `json:"latency_ms"`
-	Status        string `json:"status"` // ok | error
+	Status        string `json:"status"`      // ok | error
+	StatusCode    int    `json:"status_code"` // provider HTTP status, 0 when the request never got one
+	RetryAfter    string `json:"retry_after"` // the provider's own Retry-After header, when it sent one
 }
 
 type directRequest struct {
@@ -113,6 +115,8 @@ func (d *Direct) Complete(ctx context.Context, prompt string) (DirectResult, err
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	res.LatencyMs = int(time.Since(started).Milliseconds())
+	res.StatusCode = resp.StatusCode
+	res.RetryAfter = resp.Header.Get("Retry-After")
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		d.record(&res)
@@ -133,6 +137,7 @@ func (d *Direct) Complete(ctx context.Context, prompt string) (DirectResult, err
 	res.InputTokens = parsed.Usage.PromptTokens
 	res.OutputTokens = parsed.Usage.CompletionTokens
 	res.Status = "ok"
+	res.StatusCode = resp.StatusCode
 	d.record(&res)
 	return res, nil
 }
