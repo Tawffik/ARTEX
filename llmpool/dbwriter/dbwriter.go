@@ -28,5 +28,7 @@ func (w Writer) RecordUsage(r llmpool.UsageRow) error {
 		InputTokens:  r.InputTokens,
 		OutputTokens: r.OutputTokens,
 		Status:       r.Status,
+		Role:         r.Role,
+		Fallback:     r.Fallback,
 	})
 }

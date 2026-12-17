@@ -25,7 +25,9 @@ type LLMUsage struct {
 	OutputTokens  int    `json:"output_tokens"`
 	CacheRead     int    `json:"cache_read"`
 	CacheWrite    int    `json:"cache_write"`
-	Status        string `json:"status"` // ok | error
+	Status        string `json:"status"`   // ok | error
+	Role          string `json:"role"`     // which role the call served, empty when unrouted
+	Fallback      bool   `json:"fallback"` // true when the fallback family served it
 }
 
 // EnsureLLMUsageTable creates the llm_usage metering table if it does not exist,
@@ -37,7 +39,10 @@ func (d *DB) EnsureLLMUsageTable() error {
 	}
 	// The provider column lives in a later migration; a table created here has
 	// not seen it yet, so apply it too (both files are idempotent).
-	return d.execEmbeddedMigration(llmUsageProviderMigration)
+	if err := d.execEmbeddedMigration(llmUsageProviderMigration); err != nil {
+		return err
+	}
+	return d.execEmbeddedMigration(llmUsageRoleMigration)
 }
 
 // TaskLLMSpend is the token and turn total the in-memory task ledger would
@@ -66,10 +71,10 @@ func (d *DB) InsertLLMUsage(u *LLMUsage) error {
 		expID = u.ExplorationID
 	}
 	_, err := d.Exec(`
-INSERT INTO llm_usage(task_id, exploration_id, worker, model, provider, profile_name, latency_ms, input_tokens, output_tokens, cache_read, cache_write, status)
-VALUES (NULLIF($1,''),$2,NULLIF($3,''),NULLIF($4,''),NULLIF($5,''),NULLIF($6,''),$7,$8,$9,$10,$11,$12)`,
+INSERT INTO llm_usage(task_id, exploration_id, worker, model, provider, profile_name, latency_ms, input_tokens, output_tokens, cache_read, cache_write, status, role, fallback)
+VALUES (NULLIF($1,''),$2,NULLIF($3,''),NULLIF($4,''),NULLIF($5,''),NULLIF($6,''),$7,$8,$9,$10,$11,$12,NULLIF($13,''),$14)`,
 		u.TaskID, expID, u.Worker, u.Model, u.Provider, u.ProfileName,
-		u.LatencyMs, u.InputTokens, u.OutputTokens, u.CacheRead, u.CacheWrite, u.Status)
+		u.LatencyMs, u.InputTokens, u.OutputTokens, u.CacheRead, u.CacheWrite, u.Status, u.Role, u.Fallback)
 	return err
 }
 

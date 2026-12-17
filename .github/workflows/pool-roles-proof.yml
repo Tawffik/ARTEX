@@ -1,0 +1,38 @@
+name: pool-roles-proof
+
+# Proves the role split with real provider calls: the DeepSeek family serves the
+# planner role, the GLM family serves a volume role, and a forced fallback shows
+# GLM taking over the planner call when the DeepSeek keys are absent. Each call
+# prints the provider, the pinned model, the model the response reported, the
+# role and whether it was a fallback.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Run the three role scenarios
+        env:
+          ARTEX_KEY_DAHL_1: ${{ secrets.ARTEX_KEY_DAHL_1 }}
+          ARTEX_KEY_BAZARLINK_1: ${{ secrets.ARTEX_KEY_BAZARLINK_1 }}
+          ARTEX_KEY_NVIDIA_1: ${{ secrets.ARTEX_KEY_NVIDIA_1 }}
+          ARTEX_KEY_AETHERCOMPUTEE_1: ${{ secrets.ARTEX_KEY_AETHERCOMPUTEE_1 }}
+          ARTEX_KEY_POLLINATIONS_1: ${{ secrets.ARTEX_KEY_POLLINATIONS_1 }}
+          ARTEX_KEY_BEATAPI_1: ${{ secrets.ARTEX_KEY_BEATAPI_1 }}
+        run: |
+          go run ./cmd/poolproof | tee /tmp/proof.json
+          {
+            echo '```json'
+            cat /tmp/proof.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

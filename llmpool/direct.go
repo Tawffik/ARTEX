@@ -25,6 +25,8 @@ type UsageRow struct {
 	InputTokens  int
 	OutputTokens int
 	Status       string // ok | error
+	Role         string // the role this call served, when it came through the role split
+	Fallback     bool   // true when the fallback family served instead of the role's own
 }
 
 // UsageWriter is the metering sink: anything that can record a row.
@@ -60,6 +62,8 @@ type DirectResult struct {
 	InputTokens   int    `json:"input_tokens"`
 	OutputTokens  int    `json:"output_tokens"`
 	LatencyMs     int    `json:"latency_ms"`
+	Role          string `json:"role,omitempty"`
+	Fallback      bool   `json:"fallback,omitempty"`
 	Status        string `json:"status"`      // ok | error
 	StatusCode    int    `json:"status_code"` // provider HTTP status, 0 when the request never got one
 	RetryAfter    string `json:"retry_after"` // the provider's own Retry-After header, when it sent one
@@ -115,6 +119,9 @@ func (d *Direct) Complete(ctx context.Context, prompt string) (DirectResult, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+d.APIKey)
+	// A normal browser User-Agent: at least one provider (AetherComputee) sits
+	// behind Cloudflare and answers 403 code 1010 to the default Go agent.
+	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
 
 	client := d.Client
 	if client == nil {
