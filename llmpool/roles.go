@@ -23,6 +23,11 @@ type ProviderRef struct {
 	// fallback chain is the thing that always times out. It stays available for
 	// one-off calls, just never as a hop a role depends on.
 	SingleCallOnly bool `json:"single_call_only,omitempty"`
+
+	// TimeoutSeconds overrides the chain's per-attempt timeout for this provider.
+	// NVIDIA's NIM endpoint regularly needs more than 25s to first byte from a
+	// GitHub runner, which is why the GLM primary kept being skipped.
+	TimeoutSeconds int `json:"timeout_seconds,omitempty"`
 }
 
 // RoleSpec says which model family a role belongs to and which family takes over
@@ -113,7 +118,11 @@ func (r *Roles) CallRole(ctx context.Context, role, prompt string) (DirectResult
 				TaskID:   r.TaskID,
 				Worker:   r.Worker,
 			}
-			actx, cancel := context.WithTimeout(ctx, timeout)
+			attemptTimeout := timeout
+			if ref.TimeoutSeconds > 0 {
+				attemptTimeout = time.Duration(ref.TimeoutSeconds) * time.Second
+			}
+			actx, cancel := context.WithTimeout(ctx, attemptTimeout)
 			res, err := d.Complete(actx, prompt)
 			cancel()
 			if err == nil {
