@@ -26,7 +26,7 @@ var ztSeedAgents = []string{"planner", "worker", "pentest"}
 
 // ztSeedExtraSkills are the hand-written method skills that are not generated
 // from the attack table but belong to the same deployment.
-var ztSeedExtraSkills = []string{"authz-diff", "cors-token-trust", "frameable-surface", "hunter-reasoning"}
+var ztSeedExtraSkills = []string{"authz-diff", "cors-token-trust", "frameable-surface", "hunter-reasoning", "hunt-order"}
 
 // ztSeedMCPServers mirrors the two servers this deployment needs. Paths are
 // resolved against the skill/deploy root at seed time so the same seed works in
