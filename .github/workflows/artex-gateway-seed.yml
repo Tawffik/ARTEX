@@ -64,6 +64,20 @@ jobs:
           tail -50 "$GATEWAY_DIR/gateway.log" || true
           exit 1
 
+      - name: Create the first dashboard account
+        env:
+          ARTEX_GATEWAY_EMAIL: ${{ secrets.ARTEX_GATEWAY_EMAIL }}
+          ARTEX_GATEWAY_PASSWORD: ${{ secrets.ARTEX_GATEWAY_PASSWORD }}
+        run: |
+          # A fresh gateway has no account. Setup is allowed without a code from
+          # loopback, which is what this runner is. 409 means it already exists.
+          code=$(curl -s -o /tmp/setup.out -w '%{http_code}' -m 15 \
+            -H 'Content-Type: application/json' \
+            -d "{\"email\":\"$ARTEX_GATEWAY_EMAIL\",\"password\":\"$ARTEX_GATEWAY_PASSWORD\"}" \
+            http://127.0.0.1:3001/api/auth/setup)
+          echo "setup returned HTTP $code"
+          case "$code" in 200|201|409) ;; *) cat /tmp/setup.out; exit 1;; esac
+
       - name: Seed provider keys
         env:
           ARTEX_GATEWAY_EMAIL: ${{ secrets.ARTEX_GATEWAY_EMAIL }}

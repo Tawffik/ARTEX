@@ -50,6 +50,22 @@ if (wanted.length === 0) {
   process.exit(0);
 }
 
+// A fresh gateway has no account at all: `POST /api/auth/setup` creates the
+// first one, and it is allowed without a setup code when the request comes from
+// loopback (server/src/routes/auth.ts:359, isLoopbackRemote). So the seeder can
+// bootstrap its own account instead of failing on a login nobody created.
+async function ensureAccount() {
+  const res = await fetch(URL_BASE + '/api/auth/setup', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: EMAIL, password: PASSWORD }),
+  });
+  if (res.ok) { console.log('[seed-keys] created the first dashboard account'); return; }
+  if (res.status === 409) { return; } // already set up - the login below is the real test
+  const text = await res.text();
+  console.error('[seed-keys] setup returned HTTP ' + res.status + ': ' + text.slice(0, 160));
+}
+
 async function login() {
   const res = await fetch(URL_BASE + '/api/auth/login', {
     method: 'POST',
@@ -75,6 +91,7 @@ async function existing(auth) {
   return new Set(rows.map(r => (r.platform || '') + '/' + (r.label || '')));
 }
 
+await ensureAccount();
 const auth = await login();
 const have = await existing(auth);
 let added = 0, present = 0, failed = 0;
