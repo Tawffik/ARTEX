@@ -167,6 +167,12 @@ These are from 2026-12-16 and 2026-12-17, on live targets, and two of the three 
 
 **What the round taught the method.** SK-078 as written needs a second registered client that knows only the code and the client_id. We do not have one on this target, so the test as written cannot be run. That is a defect in the skill, found by trying to run it, and M5 is where the fix belongs: if the control cannot be constructed, the hypothesis is dropped and the drop is recorded, rather than the request being sent to see what happens.
 
+**M5 check, added after three rounds lost to the same defect:** before selecting a target
+whose mechanism needs a client (OAuth/OIDC authorisation, token exchange, PAR, CIBA, any
+registered-client flow), check whether a client is discoverable from public bundles first.
+If it is not, the target cannot produce a control, and a target that cannot produce a control
+is not selected. Discovering this after the map is a round lost.
+
 **Rule, made explicit here so it cannot be read as optional:** any test whose control cannot be constructed is conditional. The hypothesis is dropped and the drop is recorded - never sent 'to see what happens'.
 
 Record: `programmes/doctolib/SURFACE-2026-12-17-OIDC-PKCE.md`, commit `f6c8be65b`.

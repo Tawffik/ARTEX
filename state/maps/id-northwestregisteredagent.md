@@ -123,3 +123,51 @@ there is no request.
 Next depth step, cheapest first: the frontend bundles of `www.corporatetools.com` and
 `ct-frontend.corporatetools.com` (in scope, public), looking for a `client_id` and for
 API base URLs the UI calls. A `client_id` found there unblocks H1-H3 without an account.
+
+---
+
+# Bundle map: where a client_id would live (2026-12-17, second pass)
+
+Requests: 6, unauthenticated GETs of public pages and their scripts, 1.2 s apart.
+
+## What was read
+
+| URL | Status | Bytes | What it is |
+|---|---|---|---|
+| `https://www.corporatetools.com/` | 200 | 122,687 | WordPress front page |
+| `https://ct-frontend.corporatetools.com/` | 403 | 111 | edge block (XML error) |
+| `/wp-content/themes/corptools/dist/scripts.D0DNV3tU.js` | 200 | 110,340 | theme bundle - no auth strings at all |
+| `https://www.corporatetools.com/login/` | 200 | 80,351 | login page |
+| `/wp-content/plugins/frontend-wp-corptools-plugin/dist/LoginApp.js` | 200 | 3,193 | Vue login app entry |
+| (config blob inside the login page) | - | 17,197 | `window.corptoolsConfig` |
+
+## What the login page actually is
+
+Not a Keycloak client. `LoginApp.js` is a Vue app that reads `window.corptoolsConfig`
+and posts to WordPress: `ajaxUrl = https://www.corporatetools.com/wp-admin/admin-ajax.php`,
+`restUrl = https://www.corporatetools.com/wp-json/`. No `client_id`, no `realm`, no
+`/auth/` anywhere in the bundle or the config. **The WordPress login and the Keycloak
+realm are two separate identity systems**, and the realm's clients are not reachable
+from this frontend.
+
+So the client_id hypothesis is not answered here, and the honest conclusion is that
+`www.corporatetools.com` cannot supply it. The realm's clients belong to whatever
+product uses `accounts.northwestregisteredagent.com`, which is a different surface.
+
+## Hosts the config names, and their scope status
+
+| Host | Named in | In scope? |
+|---|---|---|
+| `marketing-api.at.corporatetools.com` | `marketingApiRoot` | yes - `*.corporatetools.com` |
+| `tokenizer.onlineaccount.net` | `tokenizerApiRoot` | yes - `*.onlineaccount.net` |
+| `embed.securepay.onlineaccount-payments.com` | `paymentIframe.embedServiceUrl` | **NO** - `onlineaccount-payments.com` is not `onlineaccount.net` and not a corporatetools host. Must not be touched. |
+
+That last row is a scope trap worth recording: a config string that looks like the
+same brand, one hyphen away from in-scope, and a payment iframe is exactly where an
+unwary round would send a request.
+
+## Also noted
+
+`clientIP` is rendered into the page config by the server (`64.70.115.205` on this
+request), which means the page is server-rendered per client and not cached - relevant
+to any cache-poisoning question later, and harmless on its own.
