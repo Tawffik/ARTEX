@@ -1,0 +1,21 @@
+# PLAN - one row per lane
+
+Read this before you work. Write your own row after you work. One row each, no exceptions.
+The next action is concrete or it is not a next action. A blocked lane says what it is blocked
+on instead of sitting idle. No lane edits another lane's row: disagreements come to main.
+
+| lane | owner | what it is for | state | next concrete action | touched |
+|---|---|---|---|---|---|
+| hunt | hunt task agent | targets: map, hypothesis, control, CLOSE row | task 34 started by the autopilot 00:50:22Z, blocked on the free-tier pool (429, keys paused, retry 03:09:58) | watch task 34 to its CLOSE row; do not start a second round while it is live | 2026-12-17T03:11Z |
+| corpus | corpus lane | the attack table, skills and rigs that a round uses | 26 zt skills + hunt-order + hunter-reasoning seeded and visible; no-sweep limit added to hunt-order today | confirm every seeded skill is visible to the planner/worker/pentest roles after the last seed, and record the count | 2026-12-17T03:11Z |
+| blog | blog lane | writing up what the estate learns, without disclosing an unremediated target | not started; no drafts exist | wait for a CLOSE row with evidence worth writing about; nothing downstream of a finding is in scope for the hunt lane | 2026-12-17T03:11Z |
+| keys | keys lane | provider keys, the gateway, and the seeded pool | seeder fixed (per-provider failure recorded, run continues); CI proof step now mints the gateway's unified key and answers a real model call | watch the next CI run for the proof step's printed model name; if google/cerebras/mistral have no platform rows, that is a code change on our side | 2026-12-17T03:11Z |
+| harness | harness lane | the loop itself: autopilot, link, wakes, and the proof that a round starts with no human | autopilot merged and proven (round started 28s after the artefact with no inbound message); estate link built (gate -> paced recon -> artefact -> queue) | point the link's arrival source at the private radar store, which is not on this box; until then it reads the scope sources that are | 2026-12-17T03:11Z |
+
+## The rules, short
+
+1. Read before working, write after working, one row each.
+2. The next action is concrete or it is not a next action.
+3. A blocked lane says what it is blocked on; it does not sit idle and it does not look busy.
+4. No lane edits another lane's row. Disagreements come to main.
+5. Nothing downstream of a finding belongs to the hunt lane: a round ends at the CLOSE row with its evidence.
