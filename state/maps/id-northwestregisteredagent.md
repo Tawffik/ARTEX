@@ -171,3 +171,60 @@ unwary round would send a request.
 `clientIP` is rendered into the page config by the server (`64.70.115.205` on this
 request), which means the page is server-rendered per client and not cached - relevant
 to any cache-poisoning question later, and harmless on its own.
+
+---
+
+# accounts.northwestregisteredagent.com - the bounded last look (2026-12-17)
+
+Requests: 4, public GETs, 1.2s apart.
+
+## What the host is
+
+The product surface that uses the realm. Its root (200, 9,512 B) carries an inline
+script that explains the wiring in its own words: *"accounts.<brand>: the realm is
+<brand>, and getKeycloakUri() fills VITE_KC_URL_REALM"*, and the app bundle builds
+`https://id.{host}/auth/` from the host suffix, falling back to
+`https://id.corporatetools.com/auth/`. The bundle (`index-CCGQoSyi.js`, 65,440 B,
+served from `ct-frontend.corporatetools.com/builds/2.57.45/...`) is keycloak-js, with
+`clientId` supplied at runtime, not baked in.
+
+## The client_id search: not found, and here is exactly where it would have been
+
+`window.__kcFeaturesRequest = fetch('/api/v1/features', ...)` in the root page is the
+pre-login config fetch. That endpoint answers **200 with 11,333 bytes and 292 flags**
+- and contains no `clientId`, no `realm`, no Keycloak URL. So the client_id is not
+published by this host either, and by the bound set before the pass, the realm leaves
+the queue with "no control constructible".
+
+## What the same request did find - H4, information disclosure
+
+`GET https://accounts.northwestregisteredagent.com/api/v1/features` returns the
+estate's **internal feature-flag map to an unauthenticated caller**: 292 flags,
+including
+
+- the MCP write surface: `mcp_client_company_details_write_tools`,
+  `mcp_client_account_contact_write_tools`, `mcp_client_document_upload`,
+  `mcp_client_email_tools` (and which of them are off: `mcp_client_hosting_wordpress_tools`,
+  `mcp_client_production_preview_tools`, `mcp_client_document_fill_tools`)
+- authentication posture: `2fa_disable_legacy_logins`, `2fa_allow_legacy_no_website_logins`,
+  `2fa_disable_v2_mobile_auth_endpoints`, `security_signup_caller_auth_enforce`,
+  `security_signup_caller_auth_disabled`
+- payment and AI capability: `apple_pay_checkout_*`, `ai_autoclose_*`, `ai_chat_*`
+
+Hypothesis: an unauthenticated caller can read the estate's internal capability map,
+which names which privileged write tools are live and which authentication paths are
+disabled. Falsifier: the endpoint refuses unauthenticated callers, or the payload is a
+static public marketing list rather than internal flags. Control: the same request
+without the handle header, and one request to a sibling `/api/v1/` path that should
+401 - to show the endpoint is selectively open rather than the whole API being public.
+
+Status: **observed, not submitted.** The duplicate gate is unread and the hunt order
+forbids a live test of a candidate before it is. This is the strongest artefact the map
+has produced and it costs nothing to hold.
+
+## Scope note
+
+Everything above is on `accounts.northwestregisteredagent.com` (named in scope) and the
+bundle served from `ct-frontend.corporatetools.com` (`*.corporatetools.com`). The
+payment iframe host named in the www config, `embed.securepay.onlineaccount-payments.com`,
+was **not** contacted - it is not `onlineaccount.net` and not a corporatetools host.

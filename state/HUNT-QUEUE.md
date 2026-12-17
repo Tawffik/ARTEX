@@ -29,6 +29,15 @@ discovery document, `/resources/`, `/robots.txt`), every one `404 text/plain`, 0
 The realm is served by `id.northwestregisteredagent.com` under base path `/auth`, and
 the discovery document's own `issuer` says so. Map the issuer, never the queue name.
 
+### id.northwestregisteredagent.com (Keycloak realm) - dropped 2026-12-17, second pass
+The realm itself: no control constructible. The client_id the three hypotheses need is
+published nowhere we can read: not in `www.corporatetools.com` (WordPress login, a
+separate identity system), not in `accounts.northwestregisteredagent.com` (its pre-login
+config endpoint answers with feature flags and no client). The bound set before that
+last pass was "this host is the last place you look" - honoured, and the realm leaves
+the queue with that reason. One artefact came out of the same pass: H4, unauthenticated
+feature-flag disclosure at `/api/v1/features`, recorded in the map and held.
+
 ## QUEUED - next candidates, with what would have to be true
 
 | Candidate | Mechanism (value we supply selects data we do not own) | Control that must exist before a request | Status |
