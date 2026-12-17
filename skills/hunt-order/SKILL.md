@@ -44,12 +44,16 @@ Gate one is the owner's rules. Read the programme's own page for what is in scop
 what is explicitly out, and what is prohibited. A finding outside scope is not a
 finding, it is a liability, and it is the fastest way to lose an account.
 
-Gate two is the duplicate history, read from the platform account's own pages before
-any work. Duplicates are private to the reporter, so no public search substitutes.
-Two submissions closed duplicate in four minutes is a target that has been reported
-comprehensively, and the next hour spent on it is spent for nothing.
+Gate two is the duplicate history - **best effort, never a blocker** (owner's
+instruction, 2026-12-17: "forget the duplicate gate, work"). Read it from the platform
+account's own pages when a session exists, before a submission, and record in the
+QUEUE row what you could not check. Duplicates are private to the reporter, so no
+public search substitutes. A duplicate still costs the payout, so a check you could
+not make is written down as a gap - it does not silently become a pass, and it does
+not stand between the queue and a request.
 
-Only a candidate that passes both gates gets a surface.
+Only gate one is a gate. A candidate that clears the owner's rules gets a surface,
+and the duplicate question is answered at submission time or recorded as unanswerable.
 
 ## Choosing the best path, not the first path
 

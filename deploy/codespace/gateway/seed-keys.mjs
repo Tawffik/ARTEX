@@ -95,11 +95,13 @@ await ensureAccount();
 const auth = await login();
 const have = await existing(auth);
 let added = 0, present = 0, failed = 0;
+const results = [];
 
 for (const w of wanted) {
   if (have.has(w.platform + '/' + w.label)) {
     console.log(`[seed-keys] present  ${w.platform}/${w.label} (from ${w.envName})`);
     present++;
+    results.push({ platform: w.platform, label: w.label, result: 'already present' });
     continue;
   }
   const res = await fetch(URL_BASE + '/api/keys', {
@@ -114,12 +116,41 @@ for (const w of wanted) {
   if (res.ok) {
     console.log(`[seed-keys] seeded   ${w.platform}/${w.label} (from ${w.envName})`);
     added++;
+    results.push({ platform: w.platform, label: w.label, result: 'seeded' });
   } else {
     // Never echo the body verbatim: a provider error can quote the key back.
     console.error(`[seed-keys] FAILED   ${w.platform}/${w.label} HTTP ${res.status}`);
     failed++;
+    results.push({ platform: w.platform, label: w.label, result: 'failed HTTP ' + res.status });
   }
 }
 
-console.log(`[seed-keys] done: ${added} seeded, ${present} already present, ${failed} failed`);
-process.exit(failed > 0 ? 2 : 0);
+// The pool is the point: one dead provider must never take the others with it.
+// So a per-provider failure is recorded and the run continues, and the exit code
+// answers one question only - did anything get seeded at all?
+const summary = `[seed-keys] done: ${added} seeded, ${failed} failed` +
+  (present > 0 ? `, ${present} already present` : '');
+console.log(summary);
+
+// Record per-provider outcomes where a CI run can show them, without ever
+// writing a key value: platform, label and result only.
+if (process.env.GITHUB_STEP_SUMMARY) {
+  try {
+    const fs = await import('node:fs');
+    const rows = results.map(r => `| ${r.platform}/${r.label} | ${r.result} |`).join('\n');
+    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+      `### Gateway key seeding\n\n| key | result |\n|---|---|\n${rows}\n\n${summary}\n`);
+  } catch (e) {
+    console.error('[seed-keys] could not write the step summary: ' + e.message);
+  }
+}
+
+if (added > 0) {
+  // Partial is a pass: the pool works, and the failed providers are named above.
+  process.exit(0);
+}
+if (failed > 0) {
+  console.error('[seed-keys] nothing was seeded and ' + failed + ' provider(s) failed');
+  process.exit(1);
+}
+process.exit(0);
