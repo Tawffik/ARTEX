@@ -58,6 +58,11 @@ type Server struct {
 
 	scrubSecrets bool // drop ARTEX_PG_DSN and the API keys from the environment once read (binary only)
 
+	// failedCheckpoints records which side-question keys have already had their
+	// unstorable payload captured and logged, so a broken checkpoint logs once
+	// instead of looping. Guarded by s.side.mu's owner (flushSideSnapshots).
+	failedCheckpoints map[string]bool
+
 	execPriv  ExecPrivilege   // identity agent processes run under; zero keeps the server's own
 	isolation IsolationStatus // result of the startup isolation self-test (isolation.go); zero when not run
 

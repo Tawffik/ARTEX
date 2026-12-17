@@ -1,6 +1,7 @@
 package server
 
 import (
+	"path/filepath"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -109,12 +110,15 @@ func (s *Server) flushSideSnapshots() {
 			if cur, ok := s.side.latest[key]; ok && cur.RunID == snap.RunID && cur.Version == snap.Version {
 				delete(s.side.latest, key)
 			}
-		} else if newer, ok := s.side.pending[key]; !ok || newer.RunID < snap.RunID || newer.RunID == snap.RunID && newer.Version < snap.Version {
-			s.side.pending[key] = snap
 		}
+		// A checkpoint that cannot be persisted is dropped, not requeued. It used
+		// to be put back and retried, which turned one unstorable payload into a
+		// ten-times-a-second loop that held this lock and starved the engine - the
+		// planner then never finished a turn and every task stalled with zero tool
+		// calls. A side-question checkpoint is never worth stalling the engine for.
 		s.side.mu.Unlock()
 		if err != nil && !errors.Is(err, db.ErrSideParentGone) {
-			log.Printf("[btw] checkpoint persistence: %v", err)
+			s.captureFailedCheckpoint(key, snap, err)
 		}
 	}
 }
@@ -591,4 +595,29 @@ func (s *Server) sideEvents(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		}
 	}
+}
+
+// captureFailedCheckpoint writes the exact payload Postgres refused to a file,
+// once per key, and logs it once. Two blind fixes to this writer were already
+// made from the error text alone; the next one is made from these bytes.
+func (s *Server) captureFailedCheckpoint(key string, snap sidequestion.Snapshot, cause error) {
+	if s.failedCheckpoints == nil {
+		s.failedCheckpoints = map[string]bool{}
+	}
+	if s.failedCheckpoints[key] {
+		return // already captured and logged once for this key
+	}
+	s.failedCheckpoints[key] = true
+
+	raw, mErr := json.Marshal(snap)
+	dir := filepath.Join(s.m.dir, "checkpoint-fail")
+	_ = os.MkdirAll(dir, 0o700)
+	name := filepath.Join(dir, strings.NewReplacer("/", "_", ":", "_").Replace(key)+".json")
+	if mErr == nil {
+		if wErr := os.WriteFile(name, raw, 0o600); wErr != nil {
+			log.Printf("[btw] checkpoint persistence: %v (capture failed: %v)", cause, wErr)
+			return
+		}
+	}
+	log.Printf("[btw] checkpoint persistence: %v (payload captured: %s, %d bytes)", cause, name, len(raw))
 }
