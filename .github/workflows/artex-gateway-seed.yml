@@ -126,6 +126,17 @@ jobs:
             const b = await r.json().catch(() => ({}));
             const ck = (r.headers.getSetCookie ? r.headers.getSetCookie() : []).map(c => c.split(";")[0]).join("; ");
             const cands = [];
+            // A fresh gateway authenticates /v1 with its own unified API key, not with a
+            // dashboard session: the session token is rejected as an invalid API key. The
+            // key is readable from the dashboard API once logged in, so mint it here rather
+            // than requiring a secret that no fresh instance can have.
+            const sessionH = {...(ck ? {Cookie: ck} : {}), ...(b.token ? {Authorization: "Bearer " + b.token} : {})};
+            try {
+              const kr = await fetch(B + "/api/settings/api-key", {headers: sessionH});
+              const kj = await kr.json().catch(() => ({}));
+              if (kj.apiKey) { cands.push(["unified-api-key", {Authorization: "Bearer " + kj.apiKey}]); console.log("unified key read from the gateway dashboard API"); }
+              else { console.log("no unified key from /api/settings/api-key (HTTP " + kr.status + ")"); }
+            } catch (e) { console.log("could not read the unified key: " + e.message); }
             if (process.env.ARTEX_GATEWAY_API_KEY) cands.push(["api-key", {Authorization: "Bearer " + process.env.ARTEX_GATEWAY_API_KEY}]);
             if (b.token) cands.push(["session-token", {Authorization: "Bearer " + b.token}]);
             if (ck) cands.push(["session-cookie", {Cookie: ck}]);
