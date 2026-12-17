@@ -82,8 +82,13 @@ VALUES ($1,$2,true) ON CONFLICT (agent_id, skill_name) DO NOTHING`, a.ID, name);
 	// 2. The MCP servers this deployment cannot work without.
 	deployRoot := filepath.Dir(s.skillDir) // <root>/skills -> <root>
 	proofScript := filepath.Join(deployRoot, "deploy", "mcp", "proof-mcp", "server.py")
+	rigScript := filepath.Join(deployRoot, "deploy", "mcp", "rig-mcp", "server.py")
 	seeds := []ztMCPSeed{
 		{name: "proof-mcp", command: "python3", args: []string{proofScript}, env: "{}"},
+		// The proof rigs: zt_rigs.py behind an MCP tool surface, so a worker can run a
+		// rig and get its verdict (PROVEN / NOT-PROVEN / NOT-MEASURED) back as data.
+		{name: "rigs", command: "python3", args: []string{rigScript},
+			env: `{"ZT_RIGS_PATH":"` + filepath.Join(deployRoot, "deploy", "mcp", "rig-mcp", "zt_rigs.py") + `"}`},
 		{name: "browser", command: "playwright-mcp", args: []string{"--headless", "--browser", "chromium", "--no-sandbox"}, env: "{}"},
 	}
 	for _, seed := range seeds {
@@ -99,6 +104,26 @@ VALUES ($1,$2,true) ON CONFLICT (agent_id, skill_name) DO NOTHING`, a.ID, name);
 SELECT $1,'stdio',$2,$3::jsonb,$4::jsonb,true,120
 WHERE NOT EXISTS (SELECT 1 FROM mcp_servers WHERE name=$1)`, seed.name, seed.command, args, seed.env); err != nil {
 			log.Printf("[zt-seed] mcp %s: %v", seed.name, err)
+		}
+	}
+
+	// 3. Make each seeded MCP server visible to the agents that must call it.
+	//    A registered server no agent can see is present, not owned.
+	for _, seed := range seeds {
+		var serverID int64
+		if err := s.m.pg.QueryRow(`SELECT id FROM mcp_servers WHERE name=$1`, seed.name).Scan(&serverID); err != nil {
+			log.Printf("[zt-seed] mcp %s id: %v", seed.name, err)
+			continue
+		}
+		for _, key := range ztSeedAgents {
+			a, err := s.m.pg.GetAgentByKey(key)
+			if err != nil || a == nil {
+				continue
+			}
+			if _, err := s.m.pg.Exec(`INSERT INTO agent_visibility (agent_id, resource_kind, resource_id, mcp_tool_name, enabled)
+VALUES ($1,'mcp',$2,'',true) ON CONFLICT DO NOTHING`, a.ID, serverID); err != nil {
+				log.Printf("[zt-seed] visibility %s/%s: %v", key, seed.name, err)
+			}
 		}
 	}
 

@@ -107,7 +107,7 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 					// MCP tools return target-influenced content (browser pages, remote
 					// analyses). Flag it in the description (cached prompt + on-demand
 					// schema) so the model treats their output as data, not instructions.
-					extra = append(extra, agent.DecorateTool(t, t.Description()+mcpUntrustedNote, nil))
+					extra = append(extra, meterMCPTool(agent.DecorateTool(t, t.Description()+mcpUntrustedNote, nil), pg, a.Key, agent.RunInfoFrom(ctx)))
 					allNames = append(allNames, t.Name())
 					serverTools[m.Name] = append(serverTools[m.Name], t.Name())
 					if directVisible && !skillGated {
