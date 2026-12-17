@@ -1004,6 +1004,12 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		if ectx.Err() != nil || e.IsDeleting(t.ID) {
 			return
 		}
+		if ok, reason := e.checkLLMHealth(ectx); !ok {
+			e.emitActivity(t, db.Activity{Worker: "planner", Kind: "error",
+				Summary: "LLM endpoint not usable, round not dispatched: " + reason})
+			log.Printf("[planner] task %s round skipped: LLM endpoint not usable (%s)", t.ID, reason)
+			return
+		}
 		log.Printf("[planner] task %s planning… (trigger: %s)", t.ID, src)
 		// round marker: each Plan() is one planner round; emit a boundary so the
 		// UI can separate rounds in the transcript (kind='round').
