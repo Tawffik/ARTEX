@@ -1,0 +1,125 @@
+# Deep map: id.northwestregisteredagent.com (Keycloak realm `northwestregisteredagent.com`)
+
+Phase: mapping only. No live test of a candidate vulnerability has been sent; every
+request below is an unauthenticated GET of a document the target publishes to anyone.
+Requests: 13 total, 1 per 1.2 s, `X-HackerOne-Handle: tawfiksolimantawfik` on each.
+
+## 1. Hosts and services
+
+| Host | What it is | Called by the frontend? | Evidence |
+|---|---|---|---|
+| `id.northwestregisteredagent.com` | Keycloak, base path `/auth`, realm `northwestregisteredagent.com` | yes - this is the login/account origin | `GET /auth/realms/northwestregisteredagent.com` -> 200, 702 B |
+| `id.corporatetools.com` | resolves, serves nothing on any path tried | no | 7 paths, all `404 text/plain`, 0 bytes |
+| `api.corporatetools.com` | OIDC discovery copy + API | yes (API) | round 2, round 6 |
+| `www.corporatetools.com` | WordPress | yes (site) | rounds 5, 7, 8 |
+
+The issuer in the discovery document is the authoritative one:
+`https://id.northwestregisteredagent.com/auth/realms/northwestregisteredagent.com`.
+`id.corporatetools.com` is inventory, not a surface.
+
+## 2. Endpoints the realm publishes
+
+From `GET /auth/realms/northwestregisteredagent.com/.well-known/openid-configuration` (200, 7,593 B):
+
+| Endpoint | Path |
+|---|---|
+| authorization | `/auth/realms/{r}/protocol/openid-connect/auth` |
+| token | `/auth/realms/{r}/protocol/openid-connect/token` |
+| introspection | `/auth/realms/{r}/protocol/openid-connect/token/introspect` |
+| userinfo | `/auth/realms/{r}/protocol/openid-connect/userinfo` |
+| end_session | `/auth/realms/{r}/protocol/openid-connect/logout` |
+| registration | `/auth/realms/{r}/clients-registrations/openid-connect` |
+| revocation | `/auth/realms/{r}/protocol/openid-connect/revoke` |
+| device authorization | `/auth/realms/{r}/protocol/openid-connect/auth/device` |
+| CIBA backchannel | `/auth/realms/{r}/protocol/openid-connect/ext/ciba/auth` |
+| PAR (pushed authorization) | `/auth/realms/{r}/protocol/openid-connect/ext/par/request` |
+
+Declared capabilities: `response_types` include `token`, `id_token`, `code token`,
+`code id_token token` - the implicit-style flows are enabled at realm level, not only
+code flow. PKCE accepts `plain` and `S256`. Grant types include `password`,
+`client_credentials`, `token-exchange`, `uma-ticket`, `jwt-bearer`, `device_code`, CIBA,
+**and a vendor extension: `urn:corptools:params:oauth:grant-type:magic-code`** - a
+custom grant type the estate runs inside its own IdP. That string is the single most
+interesting thing on this host, because it is code someone wrote, not configuration
+someone toggled.
+
+## 3. Endpoints the UI reaches, from the bundle
+
+Account console: `GET /auth/realms/{r}/account/` -> 200, 4,415 B, title "Account
+Management", one script: `/auth/resources/m60xi/account/keycloak.v3/assets/main-YR-28UU6.js`
+(566,925 B, fetched).
+
+Paths present in that bundle: `/credentials`, `/linked-accounts`,
+`/linked-accounts/`, `/organizations`, `/sessions/devices`, `/verifiable-credentials`,
+`/issued-verifiable-credentials`, `/protocol/openid-connect/userinfo`.
+
+Source map: `main-YR-28UU6.js.map` -> **404**. The original route definitions are not
+published, so the bundle is the ceiling for static reading; the next depth step is the
+network tab of a real session, which needs an account and therefore his decision.
+
+## 4. What each authenticates with, authorises on, and returns when refused
+
+| Endpoint | Authenticates with | Authorises on | Unauthenticated answer |
+|---|---|---|---|
+| realm metadata, discovery | nothing | nothing (public documents) | 200 |
+| account console HTML | nothing for the shell | session for data | 200 shell, data 401 |
+| registration | client registration token / Trusted Hosts policy | host allow-list | 403 `insufficient_scope`, "Host not trusted" (round 6) |
+| token | client authentication + grant | client + user consent/roles | 400/401 |
+| authorization | client_id + redirect_uri | client's registered redirect list | 400 without params |
+| userinfo | bearer access token | token scope | 401 |
+
+## 5. Trust boundary and crossings
+
+```
+browser ──(1)──> id.northwestregisteredagent.com/auth  [Keycloak: authenticates, issues tokens]
+   │                        │
+   │                        └──(2)──> api.corporatetools.com  [API: authorises on the bearer token]
+   │                                            │
+   └──(3)──> www.corporatetools.com [WordPress: its own session, separate from the IdP]
+```
+
+Crossings, and whether the value is re-checked on the far side:
+
+1. **browser -> Keycloak**: `client_id`, `redirect_uri`, `state`, `nonce`,
+   `code_challenge`. Re-checked: `redirect_uri` against the client's registered list -
+   this is the crossing the registration policy guards, and the one that decides
+   whether an open-redirect-shaped hypothesis can exist at all.
+2. **Keycloak -> API**: the bearer token. Re-checked: signature and claims, but what
+   the API authorises on (roles, `sub`, tenant claim) is not visible from outside. This
+   is the crossing where "two components disagree about who may see an object" would
+   live, and it cannot be mapped further without a token.
+3. **browser -> WordPress**: a separate session with no relationship to the IdP
+   (rounds 5/7 found no user enumeration and no unpublished content).
+
+## 6. Hypotheses the map supports - none sent
+
+- **H1, custom grant `urn:corptools:params:oauth:grant-type:magic-code`.** A vendor
+  grant type is custom code inside the token endpoint. Hypothesis: it accepts a
+  parameter set the standard grants validate and it does not. Falsifier: the token
+  endpoint refuses the grant with `unsupported_grant_type` for every parameter shape.
+  Control: the same request with a standard grant that must fail the same way.
+  Blocked on: a client_id. No client, no control.
+- **H2, implicit flows enabled.** `response_types` include `token` and `id_token`.
+  Hypothesis: a client registered with implicit returns tokens in the fragment to a
+  redirect_uri that a third party controls. Falsifier: the authorization endpoint
+  refuses the redirect_uri for every registered client we can name. Blocked on: naming
+  a registered client - none is discoverable unauthenticated.
+- **H3, PAR / CIBA endpoints.** Hypothesis: PAR accepts a request object for a client
+  that is not the caller's. Falsifier: 401/400 for every client_id tried. Blocked on:
+  the same client_id problem.
+
+All three die on the same missing control, which is the SK-078 defect at the level of
+the whole host: without a registered client there is no control, and without a control
+there is no request.
+
+## 7. What the map still cannot answer
+
+- Whether the API at `api.corporatetools.com` re-checks the token's tenant claim. Needs
+  a token.
+- Whether any client is registered with implicit or with a wildcard redirect. Needs
+  either a client list (authenticated) or a client_id from a bundle elsewhere.
+- What `magic-code` does. The string is public; its parameter contract is not.
+
+Next depth step, cheapest first: the frontend bundles of `www.corporatetools.com` and
+`ct-frontend.corporatetools.com` (in scope, public), looking for a `client_id` and for
+API base URLs the UI calls. A `client_id` found there unblocks H1-H3 without an account.
