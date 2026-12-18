@@ -35,6 +35,11 @@ func (d *DB) SeedTool(key, desc string, schema, agents json.RawMessage) error {
 	if len(agents) == 0 {
 		agents = json.RawMessage("[]")
 	}
+	// A-04: schema and agents are jsonb columns. A captured byte string can carry a
+	// NUL, which json.Marshal writes as the escape \u0000 - valid in `json`, rejected
+	// by `jsonb` with 22P05. The twin writer in exploration.go already cleans; this
+	// one did not, so the seed was lost with an error nobody read.
+	schema, agents = jsonbClean(schema), jsonbClean(agents)
 	_, err := d.Exec(`
 INSERT INTO tools(key, system, description, schema, agents, enabled)
 VALUES ($1, true, $2, $3, $4, true)
@@ -80,6 +85,7 @@ func (d *DB) UpsertToolForce(key, desc string, schema, agents json.RawMessage) e
 	if len(agents) == 0 {
 		agents = json.RawMessage("[]")
 	}
+	schema, agents = jsonbClean(schema), jsonbClean(agents) // A-04, same jsonb column as SeedTool
 	_, err := d.Exec(`
 INSERT INTO tools(key, system, description, schema, agents, enabled)
 VALUES ($1, true, $2, $3, $4, true)
@@ -100,6 +106,7 @@ func (d *DB) RefreshToolDefaults(key, desc string, schema json.RawMessage) error
 	if len(schema) == 0 {
 		schema = json.RawMessage("{}")
 	}
+	schema = jsonbClean(schema) // A-04, same jsonb column as SeedTool
 	_, err := d.Exec(`UPDATE tools SET description=$2, schema=$3, updated_at=now() WHERE key=$1 AND system`, key, desc, schema)
 	return err
 }
